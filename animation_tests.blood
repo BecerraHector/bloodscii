@@ -69,7 +69,7 @@ test "contrast is shared by every frame" {
 }
 
 test "very short delays use the browser default" {
-    assert delay_ns(0) == 100_000_000
-    assert delay_ns(10) == 100_000_000
-    assert delay_ns(20) == 20_000_000
+    assert delay_ms(0) == 100
+    assert delay_ms(10) == 100
+    assert delay_ms(20) == 20
 }

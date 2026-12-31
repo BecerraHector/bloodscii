@@ -24,7 +24,7 @@ pub struct Clip {
 }
 
 /// Moves to the next frame. A damaged frame ends the animation.
-priv fn advance(bytes: [u8], mut reader: image.GifReader) -> Option<image.GifFrame> {
+pub fn advance(bytes: [u8], mut reader: image.GifReader) -> Option<image.GifFrame> {
     image.gif_next(bytes, mut reader) ?? .None
 }
 
@@ -49,9 +49,7 @@ pub fn scan(bytes: [u8], cols: u32, rows: u32) -> Option<Clip> fails { image.Err
 }
 
 /// Browsers treat delays of 10 ms or less as 100 ms, and many GIFs rely on it.
-priv fn delay_ns(ms: u32) -> u64 {
-    (if ms <= 10 { 100 } else { ms.to_u64() }) * 1_000_000
-}
+pub fn delay_ms(ms: u32) -> u32 { if ms <= 10 { 100 } else { ms } }
 
 /// Plays a clip in place. Returns the signal that stopped it, if any.
 pub fn play(bytes: [u8], clip: Clip, color: bool) -> Option<std.sys.Signal>
@@ -82,7 +80,7 @@ needs { std.sys.Stdio, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError 
             std.sys.Stdio.write_out("$FRAME_START$back$text$FRAME_END")?
             first = false
             // Subtract the time spent drawing, but never rush to catch up.
-            due += delay_ns(frame.delay_ms)
+            due += delay_ms(frame.delay_ms).to_u64() * 1_000_000
             let now = std.sys.Clock.now()
             if due < now { due = now }
             if std.sys.Signals.wait(watcher, .Some(due - now))? is .Some(signal) { return .Some(signal) }

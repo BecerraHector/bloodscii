@@ -1,0 +1,64 @@
+namespace bloodscii.web
+
+/// A 1x1 GIF with a black frame (50 ms) and a white frame (70 ms).
+priv fn blink() -> Vec<u8> {
+    b"GIF89a\x01\x00\x01\x00\x81\x00\x00\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00\x21\xf9\x04\x00\x05\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x08\x04\x00\x01\x04\x04\x00\x21\xf9\x04\x00\x07\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x81\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00\x08\x04\x00\x03\x04\x04\x00\x3b"
+}
+
+priv fn white() -> Vec<u8> { b"P6 1 1 255\n\xff\xff\xff" }
+
+test "a still image becomes cells" {
+    let session = Session.open(white())?
+    assert session.delay_ms() == 0
+    assert session.resize(4, 2.0) == 2
+    let cells = session.cells()?
+    assert cells.len() == 8
+    assert cells[0].char != ' ' && cells[0].r == 255
+}
+
+test "an animation steps through its frames and starts over" {
+    let session = Session.open(blink())?
+    let _ = session.resize(1, 1.0)
+    assert session.cells()?[0].char == ' '
+    assert session.delay_ms() == 50
+    session.next()?
+    assert session.cells()?[0].char != ' '
+    assert session.delay_ms() == 70
+    session.next()?
+    assert session.cells()?[0].char == ' '
+    assert session.delay_ms() == 50
+}
+
+test "text export is plain lines" {
+    let session = Session.open(white())?
+    let _ = session.resize(4, 2.0)
+    let text = session.text()?
+    assert text.lines().len() == 2 && !text.contains("\x1b")
+}
+
+test "HTML escapes characters and groups colors" {
+    let red = bloodscii.ascii.Cell { char: '<', r: 255, g: 0, b: 0 }
+    let amp = bloodscii.ascii.Cell { char: '&', r: 255, g: 0, b: 0 }
+    let blue = bloodscii.ascii.Cell { char: '>', r: 0, g: 0, b: 255 }
+    let page = html([red, amp, blue], 3, true)
+    assert page.contains("<span style=\"color:#ff0000\">&lt;&amp;</span><span style=\"color:#0000ff\">&gt;</span>\n")
+    let plain = html([red, amp, blue], 3, false)
+    assert plain.contains("&lt;&amp;&gt;\n") && !plain.contains("<span")
+}
+
+test "files that aren't images fail" {
+    assert (try Session.open(b"hello")).is_err()
+}
+
+/// A 1x40 white image.
+priv fn tall() -> Vec<u8> {
+    let bytes: Vec<u8> = b"P6 1 40 255\n"
+    for _ in 0..120u64 { bytes.push(255) }
+    bytes
+}
+
+test "very tall images keep their shape with fewer columns" {
+    let session = Session.open(tall())?
+    assert session.resize(200, 1.0) == 1000
+    assert session.cols == 25
+}

@@ -196,34 +196,61 @@ pub fn sample(
     orient(image.flatten_rgba(small, 0)?, orientation)
 }
 
-/// Draws an image made by [[sample]], one line per row of characters.
-pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -> str {
+/// One character and its color.
+@derive(Copy, Eq, Show)
+pub struct Cell {
+    char: u8
+    r: u8
+    g: u8
+    b: u8
+}
+
+/// Chooses a character and a color for every cell of an image made by [[sample]].
+pub fn cells(grid: view image.Image, atlas: Atlas, levels: Levels) -> Vec<Cell> {
     let width = grid.w.to_u64()
-    let out = std.bytes.Bytes.new()
-    let cell: Vec<f64> = Vec.filled(SAMPLES, 0.0)
-    for row in 0..(grid.h.to_u64() / GRID_H) {
-        let current: Option<(u8, u8, u8)> = .None
-        for col in 0..(width / GRID_W) {
+    let cols = width / GRID_W
+    let rows = grid.h.to_u64() / GRID_H
+    let out: Vec<Cell> = Vec.with_capacity(cols * rows)
+    let tones: Vec<f64> = Vec.filled(SAMPLES, 0.0)
+    for row in 0..rows {
+        for col in 0..cols {
             for y in 0..GRID_H {
                 for x in 0..GRID_W {
                     let at = (row * GRID_H + y) * width + col * GRID_W + x
-                    cell[y * GRID_W + x] = levels.tone(luma(grid, at))
+                    tones[y * GRID_W + x] = levels.tone(luma(grid, at))
                 }
             }
-            let c = atlas.pick(cell)
-            // A space shows no color, so it never needs a new one.
-            if color && c != ' ' {
-                let next = cell_color(grid, col, row)
-                let same = if current is .Some(old) { old == next } else { false }
-                if !same {
-                    out.push_str("\x1b[38;2;${next.0};${next.1};${next.2}m")
-                    current = .Some(next)
-                }
-            }
-            out.push_byte(c)
+            let (r, g, b) = cell_color(grid, col, row)
+            out.push(Cell { char: atlas.pick(tones), r, g, b })
         }
-        if current is .Some(_) { out.push_str("\x1b[0m") }
-        out.push_byte('\n')
+    }
+    out
+}
+
+/// Draws an image made by [[sample]], one line per row of characters.
+pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -> str {
+    let cols = grid.w.to_u64() / GRID_W
+    let out = std.bytes.Bytes.new()
+    let current: Option<(u8, u8, u8)> = .None
+    let col: u64 = 0
+    for cell in cells(grid, atlas, levels) {
+        // A space shows no color, so it never needs a new one.
+        if color && cell.char != ' ' {
+            let next = (cell.r, cell.g, cell.b)
+            let same = if current is .Some(old) { old == next } else { false }
+            if !same {
+                out.push_str("\x1b[38;2;${next.0};${next.1};${next.2}m")
+                current = .Some(next)
+            }
+        }
+        out.push_byte(cell.char)
+        col += 1
+        if col == cols {
+            if current is .Some(_) { out.push_str("\x1b[0m") }
+            out.push_byte('\n')
+            current = .None
+            col = 0
+        }
     }
     out.to_str() ?? ""
 }

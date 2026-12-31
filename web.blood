@@ -1,0 +1,264 @@
+/// The engine behind the web page, exported to WebAssembly.
+namespace bloodscii.web
+
+priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: 1_000_000 }
+
+/// Larger images are shrunk once, so moving a slider stays quick.
+priv const MAX_SIDE: u32 = 2000
+
+/// Keeps very tall images from needing too much memory.
+priv const MAX_ROWS: u32 = 1000
+
+/// Width used to measure contrast, which barely depends on the final size.
+priv const SCAN_COLS: u32 = 64
+
+/// An open image and how it is being shown.
+pub struct Session {
+    priv bytes: Vec<u8>
+    /// The current frame, upright.
+    priv frame: image.Image
+    /// Set only for animations.
+    priv reader: Option<image.GifReader>
+    priv delay: u32
+    priv atlas: bloodscii.ascii.Atlas
+    priv levels: bloodscii.ascii.Levels
+    priv cols: u32
+    priv rows: u32
+    /// Text waiting for the page to copy it.
+    priv out: str
+}
+
+priv fn shrink(source: view image.Image) -> image.Image fails { image.Error } {
+    let side = std.num.max<u32>(source.w, source.h)
+    if side <= MAX_SIDE { return image.Image { w: source.w, h: source.h, pixels: source.pixels.clone() } }
+    let scale = MAX_SIDE.to_f64() / side.to_f64()
+    let w = std.f64.max((source.w.to_f64() * scale).round(), 1.0).to_u32()
+    let h = std.f64.max((source.h.to_f64() * scale).round(), 1.0).to_u32()
+    image.resize(source, w, h)?
+}
+
+/// Reads an image. Animated GIFs start on their first frame.
+pub fn Session.open(move bytes: Vec<u8>) -> Session fails { image.Error } {
+    let decoded = image.decode(bytes, CAPS)?
+    let frame = bloodscii.ascii.orient(shrink(decoded)?, bloodscii.exif.orientation(bytes))
+    let (cols, rows) = bloodscii.ascii.fit(frame.w, frame.h, SCAN_COLS, .Some(SCAN_COLS), 2.0)
+    let clip = bloodscii.animation.scan(bytes, cols, rows)?
+    let levels = match clip {
+        .Some(found) => found.levels,
+        .None => {
+            let histogram = bloodscii.ascii.Histogram.new()
+            histogram.add(bloodscii.ascii.sample(frame, 1, cols, rows)?)
+            histogram.levels()
+        }
+    }
+    let session = Session {
+        bytes, frame, reader: .None, delay: 0,
+        atlas: bloodscii.ascii.Atlas.new(), levels, cols, rows, out: "",
+    }
+    if clip is .Some(_) { session.next()? }
+    session
+}
+
+/// How long to show the current frame, or 0 for a still image.
+pub fn Session.delay_ms(s: Session) -> u32 { s.delay }
+
+/// Moves to the next frame, going back to the first after the last.
+pub fn Session.next(mut s: Session) fails { image.Error } {
+    let reader = match std.mem.replace(mut s.reader, .None) {
+        .Some(open) => open,
+        .None => image.gif_open(s.bytes, CAPS)?,
+    }
+    let step = bloodscii.animation.advance(s.bytes, mut reader)
+    if step is .None {
+        reader = image.gif_open(s.bytes, CAPS)?
+        step = bloodscii.animation.advance(s.bytes, mut reader)
+    }
+    if step is .Some(info) { s.delay = bloodscii.animation.delay_ms(info.delay_ms) }
+    s.frame = shrink(reader.frame())?
+    s.reader = .Some(reader)
+}
+
+/// Sets the width in characters and returns the matching number of rows.
+pub fn Session.resize(mut s: Session, cols: u32, aspect: f64) -> u32 {
+    let (fit_cols, fit_rows) = bloodscii.ascii.fit(s.frame.w, s.frame.h, cols, .Some(MAX_ROWS), aspect)
+    s.cols = fit_cols
+    s.rows = fit_rows
+    fit_rows
+}
+
+pub fn Session.cells(s: Session) -> Vec<bloodscii.ascii.Cell> fails { image.Error } {
+    bloodscii.ascii.cells(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows)?, s.atlas, s.levels)
+}
+
+pub fn Session.text(s: Session) -> str fails { image.Error } {
+    bloodscii.ascii.draw(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows)?, s.atlas, s.levels, false)
+}
+
+priv const HEX: str = "0123456789abcdef"
+
+priv fn push_hex(mut out: std.bytes.Bytes, value: u8) {
+    out.push_byte(HEX.byte((value >> 4).to_u64()))
+    out.push_byte(HEX.byte((value & 15).to_u64()))
+}
+
+/// A standalone page with the picture as text.
+pub fn html(cells: [bloodscii.ascii.Cell], cols: u64, color: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>bloodscii</title>\n")
+    out.push_str("<body style=\"margin:0;background:#0d0709;color:#f6e7c6\">\n")
+    out.push_str("<pre style=\"margin:16px;font:10px/1.32 'JetBrains Mono',monospace\">\n")
+    let current: Option<(u8, u8, u8)> = .None
+    let col: u64 = 0
+    for cell in cells {
+        if color && cell.char != ' ' {
+            let next = (cell.r, cell.g, cell.b)
+            let same = if current is .Some(old) { old == next } else { false }
+            if !same {
+                if current is .Some(_) { out.push_str("</span>") }
+                out.push_str("<span style=\"color:#")
+                push_hex(mut out, cell.r)
+                push_hex(mut out, cell.g)
+                push_hex(mut out, cell.b)
+                out.push_str("\">")
+                current = .Some(next)
+            }
+        }
+        match cell.char {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            c => out.push_byte(c),
+        }
+        col += 1
+        if col == cols {
+            if current is .Some(_) { out.push_str("</span>") }
+            out.push_byte('\n')
+            current = .None
+            col = 0
+        }
+    }
+    out.push_str("</pre>\n</html>\n")
+    out.to_str() ?? ""
+}
+
+// Exports. A handle is an opaque number for one session.
+
+priv const OK: i32 = 0
+priv const DAMAGED: i32 = 1
+priv const UNSUPPORTED: i32 = 2
+priv const TOO_LARGE: i32 = 3
+priv const NO_SESSION: i32 = 4
+
+priv fn status(e: image.Error) -> i32 {
+    match e {
+        .Malformed => DAMAGED,
+        .Unsupported => UNSUPPORTED,
+        .PixelLimit { .. } => TOO_LARGE,
+    }
+}
+
+/// Opens an image and writes its handle.
+@export("bsc_open")
+pub fn c_open(bytes: [u8], mut handle: u64) -> i32 {
+    match try Session.open(bytes.to_vec()) {
+        .Ok(session) => {
+            handle = std.hot.box_new(session)
+            OK
+        }
+        .Err(e) => status(e),
+    }
+}
+
+@export("bsc_close")
+pub fn c_close(handle: u64) -> bool { std.hot.try_box_drop<Session>(handle) }
+
+/// Returns the number of rows, or 0 for an unknown handle.
+@export("bsc_resize")
+pub fn c_resize(handle: u64, cols: u32, aspect: f64) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle, { mut s => s.resize(cols, aspect) }) ?? 0
+}
+
+/// Returns the columns in use. Very tall images get fewer than requested.
+@export("bsc_cols")
+pub fn c_cols(handle: u64) -> u32 {
+    std.hot.try_with_box<Session, u32>(handle, { s => s.cols }) ?? 0
+}
+
+/// Returns how long to show this frame in milliseconds, or 0 for a still image.
+@export("bsc_delay")
+pub fn c_delay(handle: u64) -> u32 {
+    std.hot.try_with_box<Session, u32>(handle, { s => s.delay_ms() }) ?? 0
+}
+
+@export("bsc_next")
+pub fn c_next(handle: u64) -> i32 {
+    std.hot.try_with_box_mut<Session, i32>(handle, { mut s =>
+        match try s.next() {
+            .Ok(_) => OK,
+            .Err(e) => status(e),
+        }
+    }) ?? NO_SESSION
+}
+
+/// Writes four bytes per character: the character, then red, green and blue.
+@export("bsc_cells")
+pub fn c_cells(handle: u64, mut out: [u8]) -> i32 {
+    let result = std.hot.try_with_box<Session, Result<Vec<bloodscii.ascii.Cell>, image.Error>>(handle, { s => try s.cells() })
+    match result {
+        .None => NO_SESSION,
+        .Some(.Err(e)) => status(e),
+        .Some(.Ok(cells)) => {
+            if out.len() < cells.len() * 4 { return TOO_LARGE }
+            for i in 0..cells.len() {
+                out[i * 4] = cells[i].char
+                out[i * 4 + 1] = cells[i].r
+                out[i * 4 + 2] = cells[i].g
+                out[i * 4 + 3] = cells[i].b
+            }
+            OK
+        }
+    }
+}
+
+/// Prepares the picture for saving and returns its size in bytes.
+/// `format` is 0 for text, 1 for HTML and 2 for HTML with color.
+@export("bsc_export")
+pub fn c_export(handle: u64, format: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle, { mut s =>
+        let text = if format == 0 {
+            (try s.text()).unwrap_or("")
+        } else {
+            let cells: Vec<bloodscii.ascii.Cell> = (try s.cells()).unwrap_or([])
+            html(cells, s.cols.to_u64(), format == 2)
+        }
+        s.out = text
+        s.out.len().to_u32()
+    }) ?? 0
+}
+
+/// Copies what [[c_export]] prepared.
+@export("bsc_read")
+pub fn c_read(handle: u64, mut out: [u8]) -> bool {
+    std.hot.try_with_box<Session, bool>(handle, { s =>
+        if out.len() < s.out.len() { return false }
+        for i in 0..s.out.len() { out[i] = s.out.byte(i) }
+        true
+    }) ?? false
+}
+
+/// Keeps every export in the module: a library holds only what its root calls.
+@export("bsc_root")
+pub fn root(run: bool) {
+    if !run { return }
+    let handle: u64 = 0
+    let none: [u8; 1] = [0]
+    let _ = c_open(none, mut handle)
+    let _ = c_resize(handle, 1, 2.0)
+    let _ = c_cols(handle)
+    let _ = c_delay(handle)
+    let _ = c_next(handle)
+    let _ = c_cells(handle, mut none)
+    let _ = c_export(handle, 2)
+    let _ = c_read(handle, mut none)
+    let _ = c_close(handle)
+}
