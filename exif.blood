@@ -1,0 +1,44 @@
+namespace bloodscii.exif
+
+priv const UPRIGHT: u8 = 1
+
+priv fn read_u16(b: [u8], at: u64, little: bool) -> u64 {
+    if little { std.bytes.load_u16_le(b, at).to_u64() } else { std.bytes.load_u16_be(b, at).to_u64() }
+}
+
+priv fn read_u32(b: [u8], at: u64, little: bool) -> u64 {
+    if little { std.bytes.load_u32_le(b, at).to_u64() } else { std.bytes.load_u32_be(b, at).to_u64() }
+}
+
+/// Finds the orientation tag in the TIFF block that starts at `base`.
+priv fn from_tiff(b: [u8], base: u64) -> u8 {
+    if base + 8 > b.len() { return UPRIGHT }
+    let little = b[base] == 'I'
+    let dir = base + read_u32(b, base + 4, little)
+    if dir + 2 > b.len() { return UPRIGHT }
+    for i in 0..read_u16(b, dir, little) {
+        let entry = dir + 2 + i * 12
+        if entry + 12 > b.len() { return UPRIGHT }
+        if read_u16(b, entry, little) == 0x0112 {
+            let value = read_u16(b, entry + 8, little)
+            return if value >= 1 && value <= 8 { value.to_u8() } else { UPRIGHT }
+        }
+    }
+    UPRIGHT
+}
+
+/// Returns the EXIF orientation (1-8) of a JPEG, or 1 when there is none.
+pub fn orientation(b: [u8]) -> u8 {
+    if b.len() < 4 || b[0] != 0xff || b[1] != 0xd8 { return UPRIGHT }
+    let at: u64 = 2
+    while at + 4 <= b.len() && b[at] == 0xff {
+        let marker = b[at + 1]
+        // Image data starts here, so no more metadata follows.
+        if marker == 0xda || marker == 0xd9 { return UPRIGHT }
+        let is_exif = marker == 0xe1 && at + 10 <= b.len()
+            && b[at + 4] == 'E' && b[at + 5] == 'x' && b[at + 6] == 'i' && b[at + 7] == 'f'
+        if is_exif { return from_tiff(b, at + 10) }
+        at += 2 + std.bytes.load_u16_be(b, at + 2).to_u64()
+    }
+    UPRIGHT
+}

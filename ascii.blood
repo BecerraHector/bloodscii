@@ -1,0 +1,210 @@
+/// Turns images into ASCII by matching the shape of each character.
+namespace bloodscii.ascii
+
+priv const GRID_W: u64 = 4
+priv const GRID_H: u64 = 8
+priv const SAMPLES: u64 = 32
+priv const FIRST: u64 = 32
+priv const COUNT: u64 = 95
+
+/// How much a matching shape outweighs a brightness difference.
+priv const SHAPE_WEIGHT: f64 = 1.0
+
+/// Below 1.0 brightens colors, since a character leaves most of its cell dark.
+priv const COLOR_GAMMA: f64 = 0.6
+
+/// Brightness and shape of every printable ASCII character.
+pub struct Atlas {
+    /// Average ink per character, where the densest one is 1.0.
+    priv means: Vec<f64>
+    /// Ink pattern per character, centered on zero with unit length.
+    priv shapes: Vec<f64>
+}
+
+pub fn Atlas.new() -> Atlas {
+    let means: Vec<f64> = []
+    let shapes: Vec<f64> = []
+    let densest: f64 = 0.0
+    for g in 0..COUNT {
+        let sum: f64 = 0.0
+        for i in 0..SAMPLES { sum += bloodscii.glyphs.COVERAGE[g * SAMPLES + i].to_f64() }
+        let mean = sum / SAMPLES.to_f64()
+        densest = std.f64.max(densest, mean)
+        means.push(mean)
+        let power: f64 = 0.0
+        for i in 0..SAMPLES {
+            let d = bloodscii.glyphs.COVERAGE[g * SAMPLES + i].to_f64() - mean
+            power += d * d
+        }
+        let length = std.f64.max(power.sqrt(), 1.0)
+        for i in 0..SAMPLES {
+            shapes.push((bloodscii.glyphs.COVERAGE[g * SAMPLES + i].to_f64() - mean) / length)
+        }
+    }
+    for m in mut means { m = m / densest }
+    Atlas { means, shapes }
+}
+
+/// Picks the character for a 4x8 cell of brightness values from 0.0 to 1.0.
+///
+/// A flat cell depends only on brightness. The more contrast a cell has, the
+/// more the direction and position of its edge decide.
+pub fn Atlas.pick(a: Atlas, tones: [f64]) -> u8 {
+    let sum: f64 = 0.0
+    for t in tones { sum += t }
+    let mean = sum / SAMPLES.to_f64()
+    let best: u64 = 0
+    let best_score: f64 = 1.0e9
+    for g in 0..COUNT {
+        let match_sum: f64 = 0.0
+        for i in 0..SAMPLES { match_sum += (tones[i] - mean) * a.shapes[g * SAMPLES + i] }
+        let gap = mean - a.means[g]
+        let score = gap * gap - SHAPE_WEIGHT * match_sum / SAMPLES.to_f64().sqrt()
+        if score < best_score {
+            best_score = score
+            best = g
+        }
+    }
+    (best + FIRST).to_u8()
+}
+
+/// Returns the columns and rows that fit an image in the given space.
+/// `aspect` is the height of a character cell divided by its width.
+pub fn fit(w: u32, h: u32, max_cols: u32, max_rows: Option<u32>, aspect: f64) -> (u32, u32) {
+    let ratio = h.to_f64() / w.to_f64() / aspect
+    let cols = max_cols.to_f64()
+    let rows = cols * ratio
+    if max_rows is .Some(limit) && rows > limit.to_f64() {
+        rows = limit.to_f64()
+        cols = rows / ratio
+    }
+    (std.f64.max(cols.round(), 1.0).to_u32(), std.f64.max(rows.round(), 1.0).to_u32())
+}
+
+/// Applies an EXIF orientation (1-8).
+pub fn orient(source: view image.Image, orientation: u8) -> image.Image {
+    let sw = source.w.to_u64()
+    let sh = source.h.to_u64()
+    let swap = orientation >= 5
+    let w = if swap { sh } else { sw }
+    let h = if swap { sw } else { sh }
+    let pixels: Vec<u8> = Vec.with_capacity(source.pixels.len())
+    for y in 0..h {
+        for x in 0..w {
+            let (sx, sy) = match orientation {
+                2 => (sw - 1 - x, y),
+                3 => (sw - 1 - x, sh - 1 - y),
+                4 => (x, sh - 1 - y),
+                5 => (y, x),
+                6 => (y, sh - 1 - x),
+                7 => (sw - 1 - y, sh - 1 - x),
+                8 => (sw - 1 - y, x),
+                _ => (x, y),
+            }
+            let at = (sy * sw + sx) * 4
+            for c in 0..4u64 { pixels.push(source.pixels[at + c]) }
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+}
+
+/// Brightness of every pixel, stretched so the image uses the full range.
+priv fn tones_of(source: view image.Image) -> Vec<f64> {
+    let count = source.w.to_u64() * source.h.to_u64()
+    let luma: Vec<u64> = Vec.with_capacity(count)
+    let histogram: Vec<u64> = Vec.filled(256, 0)
+    for i in 0..count {
+        let r = source.pixels[i * 4].to_u64()
+        let g = source.pixels[i * 4 + 1].to_u64()
+        let b = source.pixels[i * 4 + 2].to_u64()
+        let l = (r * 299 + g * 587 + b * 114 + 500) / 1000
+        histogram[l] += 1
+        luma.push(l)
+    }
+    // Ignore the darkest and brightest 1% so a few pixels can't flatten the rest.
+    let cut = count / 100
+    let low: u64 = 0
+    let seen = histogram[0]
+    while seen <= cut && low < 255 {
+        low += 1
+        seen += histogram[low]
+    }
+    let high: u64 = 255
+    seen = histogram[255]
+    while seen <= cut && high > 0 {
+        high -= 1
+        seen += histogram[high]
+    }
+    // An almost flat image has no contrast worth stretching.
+    if high < low + 16 {
+        low = 0
+        high = 255
+    }
+    let range = (high - low).to_f64()
+    let tones: Vec<f64> = Vec.with_capacity(count)
+    for l in luma { tones.push(std.f64.clamp((l.to_f64() - low.to_f64()) / range, 0.0, 1.0)) }
+    tones
+}
+
+/// Average color of a cell, brightened for display as text.
+priv fn cell_color(source: view image.Image, col: u64, row: u64) -> (u8, u8, u8) {
+    let width = source.w.to_u64()
+    let r: u64 = 0
+    let g: u64 = 0
+    let b: u64 = 0
+    for y in 0..GRID_H {
+        for x in 0..GRID_W {
+            let at = ((row * GRID_H + y) * width + col * GRID_W + x) * 4
+            r += source.pixels[at].to_u64()
+            g += source.pixels[at + 1].to_u64()
+            b += source.pixels[at + 2].to_u64()
+        }
+    }
+    let peak = std.num.max<u64>(r, std.num.max<u64>(g, b)).to_f64() / SAMPLES.to_f64() / 255.0
+    if peak <= 0.0 { return (0, 0, 0) }
+    let scale = std.f64.pow(peak, COLOR_GAMMA) / peak / SAMPLES.to_f64()
+    (channel(r, scale), channel(g, scale), channel(b, scale))
+}
+
+priv fn channel(sum: u64, scale: f64) -> u8 {
+    std.f64.clamp((sum.to_f64() * scale).round(), 0.0, 255.0).to_u8()
+}
+
+/// Draws an image as `rows` lines of `cols` characters.
+pub fn render(
+    source: view image.Image, orientation: u8, cols: u32, rows: u32, color: bool,
+) -> str fails { image.Error } {
+    let w = cols * GRID_W.to_u32()
+    let h = rows * GRID_H.to_u32()
+    // Shrink before turning, so turning only touches a small image.
+    let small = if orientation >= 5 { image.resize(source, h, w)? } else { image.resize(source, w, h)? }
+    let grid = orient(image.flatten_rgba(small, 0)?, orientation)
+    let tones = tones_of(grid)
+    let atlas = Atlas.new()
+    let out = std.bytes.Bytes.new()
+    let cell: Vec<f64> = Vec.filled(SAMPLES, 0.0)
+    for row in 0..rows.to_u64() {
+        let current: Option<(u8, u8, u8)> = .None
+        for col in 0..cols.to_u64() {
+            for y in 0..GRID_H {
+                for x in 0..GRID_W {
+                    cell[y * GRID_W + x] = tones[(row * GRID_H + y) * w.to_u64() + col * GRID_W + x]
+                }
+            }
+            let c = atlas.pick(cell)
+            // A space shows no color, so it never needs a new one.
+            if color && c != ' ' {
+                let next = cell_color(grid, col, row)
+                let same = if current is .Some(old) { old == next } else { false }
+                if !same {
+                    out.push_str("\x1b[38;2;${next.0};${next.1};${next.2}m")
+                    current = .Some(next)
+                }
+            }
+            out.push_byte(c)
+        }
+        if current is .Some(_) { out.push_str("\x1b[0m") }
+        out.push_byte('\n')
+    }
+    out.to_str() ?? ""
+}

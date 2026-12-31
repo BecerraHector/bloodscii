@@ -1,0 +1,22 @@
+namespace bloodscii.exif
+
+priv fn jpeg(value: u8) -> Vec<u8> {
+    let bytes: Vec<u8> = b"\xff\xd8\xff\xe1\x00\x22Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00"
+    bytes.push(value)
+    let tail: Vec<u8> = b"\x00\x00\x00\x00\x00\x00\xff\xd9"
+    for b in tail { bytes.push(b) }
+    bytes
+}
+
+test "reads the orientation tag" {
+    assert orientation(jpeg(6)) == 6
+    assert orientation(jpeg(1)) == 1
+}
+
+test "missing, invalid or truncated EXIF means upright" {
+    assert orientation(b"\x89PNG\r\n") == 1
+    assert orientation([]) == 1
+    assert orientation(jpeg(9)) == 1
+    let whole = jpeg(6)
+    for n in 0..30u64 { assert orientation(whole.slice(0, n)) == 1 }
+}

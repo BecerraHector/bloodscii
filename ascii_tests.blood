@@ -1,0 +1,90 @@
+namespace bloodscii.ascii
+
+/// Builds one 4x8 cell from rows of '#' (white) and '.' (black).
+priv fn cell(rows: Vec<str>) -> Vec<f64> {
+    let tones: Vec<f64> = []
+    for row in rows {
+        for x in 0..4u64 { tones.push(if row.byte(x) == '#' { 1.0 } else { 0.0 }) }
+    }
+    tones
+}
+
+priv fn density(a: Atlas, c: u8) -> f64 { a.means[c.to_u64() - FIRST] }
+
+priv fn flat(tone: f64) -> Vec<f64> { Vec.filled(32, tone) }
+
+priv fn solid(w: u32, h: u32, r: u8, g: u8, b: u8, a: u8) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _ in 0..(w.to_u64() * h.to_u64()) {
+        pixels.push(r)
+        pixels.push(g)
+        pixels.push(b)
+        pixels.push(a)
+    }
+    image.Image { w, h, pixels }
+}
+
+test "flat cells follow brightness" {
+    let atlas = Atlas.new()
+    assert atlas.pick(flat(0.0)) == ' '
+    let mid = atlas.pick(flat(0.5))
+    let full = atlas.pick(flat(1.0))
+    assert density(atlas, mid) > density(atlas, ' ')
+    assert density(atlas, full) > density(atlas, mid)
+}
+
+test "edges pick a character with the same shape" {
+    let atlas = Atlas.new()
+    let slash = atlas.pick(cell(["....", "...#", "...#", "..#.", "..#.", ".#..", ".#..", "#..."]))
+    assert slash == '/'
+    let backslash = atlas.pick(cell(["....", "#...", "#...", ".#..", ".#..", "..#.", "..#.", "...#"]))
+    assert backslash == '\\'
+    let bar = atlas.pick(cell([".##.", ".##.", ".##.", ".##.", ".##.", ".##.", ".##.", ".##."]))
+    assert bar == '|'
+    // JetBrains Mono draws its underscore in the seventh of the eight rows.
+    let floor = atlas.pick(cell(["....", "....", "....", "....", "....", "....", "####", "...."]))
+    assert floor == '_'
+}
+
+test "fit keeps the image proportions" {
+    // A square image needs half as many rows when cells are twice as tall.
+    assert fit(100, 100, 40, .None, 2.0) == (40, 20)
+    // A tall image is limited by the available rows.
+    assert fit(100, 400, 80, .Some(20), 2.0) == (10, 20)
+    // A very wide image still gets one row.
+    assert fit(1000, 1, 80, .None, 2.0) == (80, 1)
+}
+
+test "plain output has the requested size and no escapes" {
+    let text = render(solid(16, 16, 255, 255, 255, 255), 1, 6, 3, false)?
+    let lines = text.trim().lines()
+    assert lines.len() == 3
+    for line in lines { assert line.len() == 6 }
+    assert !text.contains("\x1b")
+}
+
+test "color output sets a color once per run and resets each line" {
+    let text = render(solid(16, 16, 255, 0, 0, 255), 1, 6, 1, true)?
+    assert text.starts_with("\x1b[38;2;255;0;0m")
+    assert text.ends_with("\x1b[0m\n")
+    assert text.split("\x1b[38;2;").len() == 2
+}
+
+test "transparent pixels are blank" {
+    assert render(solid(8, 8, 255, 255, 255, 0), 1, 4, 1, false)? == "    \n"
+}
+
+test "orientation 6 turns the image clockwise" {
+    // Left red, right green: after a clockwise turn, red is on top.
+    let source = image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 255, 0, 255] }
+    let turned = orient(source, 6)
+    assert turned.w == 1 && turned.h == 2
+    assert turned.pixels[0] == 255 && turned.pixels[5] == 255
+}
+
+test "orientation 8 turns the image counterclockwise" {
+    let source = image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 255, 0, 255] }
+    let turned = orient(source, 8)
+    assert turned.w == 1 && turned.h == 2
+    assert turned.pixels[1] == 255 && turned.pixels[4] == 255
+}
