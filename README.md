@@ -10,6 +10,18 @@ It plays animated GIFs and shows still images. It runs in the terminal, and in t
 
 ## Get started
 
+On Linux (x86-64 or arm64), download the program and move it to a folder in your `PATH`:
+
+```sh
+curl -fsSL "https://github.com/BecerraHector/bloodscii/releases/latest/download/bloodscii-linux-$(uname -m).tar.gz" | tar -xz
+mkdir -p ~/.local/bin && mv bloodscii/bloodscii ~/.local/bin/
+bloodscii photo.jpg
+```
+
+It needs glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora 35 or later. On other systems, use [the web page](https://becerrahector.github.io/bloodscii/) or build it.
+
+### Build it
+
 You need [Blood](https://blood-lang.org) and Clang 16 or newer. The project pins Blood 0.0.28, because the language is pre-alpha and still changes a lot.
 
 ```sh
@@ -24,13 +36,13 @@ The skull loops until you press Ctrl+C.
 ## Usage
 
 ```sh
-./bloodscii photo.jpg              # fit the terminal
-./bloodscii -w 120 a.png b.webp    # fixed width, several images
-./bloodscii --color never logo.png # plain text
-./bloodscii cat.gif                # play an animation, Ctrl+C to stop
-./bloodscii --still cat.gif        # only its first frame
-./bloodscii --brightness 40 --contrast 20 night.jpg
-./bloodscii --light photo.jpg      # for a light background
+bloodscii photo.jpg              # fit the terminal
+bloodscii -w 120 a.png b.webp    # fixed width, several images
+bloodscii --color never logo.png # plain text
+bloodscii cat.gif                # play an animation, Ctrl+C to stop
+bloodscii --still cat.gif        # only its first frame
+bloodscii --brightness 40 --contrast 20 night.jpg
+bloodscii --light photo.jpg      # for a light background
 ```
 
 - **Formats:** PNG, JPEG, WebP, GIF, BMP, TIFF, QOI, PPM and TGA.
@@ -83,6 +95,8 @@ The page includes the JetBrains Mono font under the [SIL Open Font License](web/
 | `glyphs.blood` | Generated character shapes |
 
 Run `blood check` and `blood test` after a change.
+
+To publish a release, set the same version in `package.blood` and `main.blood`, then push a tag such as `v0.1.0`.
 
 ## License
 

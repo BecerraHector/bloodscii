@@ -9,3 +9,4 @@
 /bloodscii
 .atl/
 /dist/
+*.core
