@@ -77,3 +77,12 @@ test "HTML for a light background has dark text on white" {
     let page = html([bloodscii.ascii.Cell { char: '#', r: 0, g: 0, b: 0 }], 1, false, bloodscii.theme.LIGHT)
     assert page.contains("background:#ffffff;color:#2a0509")
 }
+
+test "the page can draw with text" {
+    let session = Session.open(white())?
+    let _ = session.resize(4, 2.0)
+    session.draw_with(bloodscii.charset.Charset.written("Ana") ?? .All)
+    assert session.text()? == "AnaA\nnaAn\n"
+    session.draw_with(.All)
+    assert !session.text()?.contains("Ana")
+}

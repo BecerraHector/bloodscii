@@ -21,6 +21,7 @@ pub struct Session {
     priv reader: Option<image.GifReader>
     priv delay: u32
     priv atlas: bloodscii.ascii.Atlas
+    priv charset: bloodscii.charset.Charset
     priv levels: bloodscii.ascii.Levels
     priv cols: u32
     priv rows: u32
@@ -53,7 +54,7 @@ pub fn Session.open(move bytes: Vec<u8>) -> Session fails { image.Error } {
     }
     let session = Session {
         bytes, frame, reader: .None, delay: 0,
-        atlas: bloodscii.ascii.Atlas.new(), levels, cols, rows, out: "",
+        atlas: bloodscii.ascii.Atlas.new(), charset: .All, levels, cols, rows, out: "",
     }
     if clip is .Some(_) { session.next()? }
     session
@@ -89,6 +90,12 @@ pub fn Session.resize(mut s: Session, cols: u32, aspect: f64) -> u32 {
 /// Changes how the picture looks from now on.
 pub fn Session.tune(mut s: Session, tuning: bloodscii.ascii.Tuning) { s.levels.tuning = tuning }
 
+/// Chooses the characters used from now on.
+pub fn Session.draw_with(mut s: Session, move charset: bloodscii.charset.Charset) {
+    s.atlas = bloodscii.ascii.Atlas.of(charset)
+    s.charset = charset
+}
+
 pub fn Session.cells(s: Session) -> Vec<bloodscii.ascii.Cell> fails { image.Error } {
     bloodscii.ascii.cells(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows, s.levels.tuning.light)?, s.atlas, s.levels)
 }
@@ -100,7 +107,7 @@ pub fn Session.text(s: Session) -> str fails { image.Error } {
 /// Starts recording the animation at the current size.
 pub fn Session.record(s: Session, move font: bloodscii.recording.Font, color: bool) -> bloodscii.recording.Recorder fails { image.Error } {
     let look = bloodscii.recording.Look { cols: s.cols, rows: s.rows, levels: s.levels, color }
-    bloodscii.recording.Recorder.new(s.bytes.clone(), look, font)?
+    bloodscii.recording.Recorder.new(s.bytes.clone(), look, font, s.charset)?
 }
 
 priv const HEX: str = "0123456789abcdef"
@@ -221,6 +228,23 @@ pub fn c_tune(handle: u64, brightness: i32, contrast: i32, light: bool, palette:
         s.tune(tuning)
         OK
     }) ?? NO_SESSION
+}
+
+/// Chooses the characters. `kind` is 0 for all, 1 for a set and 2 for a text
+/// to repeat, both given in UTF-8. Returns false if `text` has nothing to draw with.
+@export("bsc_characters")
+pub fn c_characters(handle: u64, kind: u32, text: [u8]) -> bool {
+    let written = std.text.from_utf8(text.to_vec()) ?? ""
+    let chosen: Option<bloodscii.charset.Charset> = match kind {
+        0 => .Some(.All),
+        1 => bloodscii.charset.Charset.named(written),
+        _ => bloodscii.charset.Charset.written(written),
+    }
+    let .Some(charset) = chosen else { return false }
+    std.hot.try_with_box_mut<Session, bool>(handle, { mut s =>
+        s.draw_with(charset.clone())
+        true
+    }) ?? false
 }
 
 /// Returns how long to show this frame in milliseconds, or 0 for a still image.
@@ -348,6 +372,7 @@ pub fn root(run: bool) {
     let _ = c_resize(handle, 1, 2.0)
     let _ = c_cols(handle)
     let _ = c_tune(handle, 0, 0, false, 0)
+    let _ = c_characters(handle, 0, none)
     let _ = c_delay(handle)
     let _ = c_next(handle)
     let _ = c_cells(handle, mut none)

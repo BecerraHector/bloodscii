@@ -15,7 +15,7 @@ priv fn blocks() -> Font {
 
 test "a recording has every frame, its delay and the page colors" {
     let look = Look { cols: 2, rows: 2, levels: bloodscii.ascii.Levels { low: 0, high: 255 }, color: false }
-    let recorder = Recorder.new(blink(), look, blocks())?
+    let recorder = Recorder.new(blink(), look, blocks(), .All)?
     let last: u32 = 0
     while !recorder.step()? {
         assert recorder.percent() >= last

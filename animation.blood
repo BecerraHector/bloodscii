@@ -52,20 +52,19 @@ pub fn scan(bytes: [u8], cols: u32, rows: u32) -> Option<Clip> fails { image.Err
 pub fn delay_ms(ms: u32) -> u32 { if ms <= 10 { 100 } else { ms } }
 
 /// Plays a clip in place. Returns the signal that stopped it, if any.
-pub fn play(bytes: [u8], clip: Clip, color: bool) -> Option<std.sys.Signal>
+pub fn play(bytes: [u8], clip: Clip, atlas: bloodscii.ascii.Atlas, color: bool) -> Option<std.sys.Signal>
 needs { std.sys.Stdio, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
     // Catch these signals so the cursor always comes back.
     let watcher = std.sys.Signals.open([.Int, .Term, .Hup])?
-    let result = try run(bytes, clip, color, watcher)
+    let result = try run(bytes, clip, atlas, color, watcher)
     let shown = try std.sys.Stdio.write_out(SHOW_CURSOR)
     std.sys.Signals.close(move watcher)?
     shown?
     result?
 }
 
-priv fn run(bytes: [u8], clip: Clip, color: bool, watcher: std.sys.SignalWatcher) -> Option<std.sys.Signal>
+priv fn run(bytes: [u8], clip: Clip, atlas: bloodscii.ascii.Atlas, color: bool, watcher: std.sys.SignalWatcher) -> Option<std.sys.Signal>
 needs { std.sys.Stdio, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
-    let atlas = bloodscii.ascii.Atlas.new()
     std.sys.Stdio.write_out(HIDE_CURSOR)?
     let first = true
     let played: u32 = 0

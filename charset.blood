@@ -1,0 +1,72 @@
+/// Which characters a picture may use.
+namespace bloodscii.charset
+
+pub enum Charset {
+    /// Every printable ASCII character.
+    All
+    /// These characters and the space, matched by shape.
+    Only(Vec<u8>)
+    /// These characters in order, over and over. Only color shows brightness.
+    Text(Vec<u8>)
+}
+
+/// Splits accents off a letter, however many it has.
+priv fn base(c: std.text.Char) -> std.text.Char {
+    match std.text.decompose(c) {
+        .Some(.Pair(letter, _)) => base(letter),
+        .Some(.Single(letter)) => base(letter),
+        .None => c,
+    }
+}
+
+/// Reduces text to printable ASCII: accents are removed, other characters
+/// dropped, and line breaks become spaces.
+pub fn plain(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in text.chars() {
+        let code: u32 = base(c)
+        if code >= 32 && code < 127 { out.push(code.to_u8()) }
+        if code == 9 || code == 10 { out.push(' ') }
+    }
+    out
+}
+
+priv fn has_ink(chars: [u8]) -> bool {
+    for c in chars { if c != ' ' { return true } }
+    false
+}
+
+/// Reads `digits`, `letters`, or the characters themselves.
+/// Returns `None` when there is nothing to draw with.
+pub fn Charset.named(name: str) -> Option<Charset> {
+    let chars = if name == "digits" {
+        plain("0123456789")
+    } else if name == "letters" {
+        plain("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    } else {
+        plain(name)
+    }
+    if has_ink(chars) { .Some(.Only(chars)) } else { .None }
+}
+
+/// Repeats a text. Returns `None` when it has no usable characters.
+pub fn Charset.written(text: str) -> Option<Charset> {
+    let chars = plain(text)
+    if has_ink(chars) { .Some(.Text(chars)) } else { .None }
+}
+
+/// Whether the shape of a character may be used.
+pub fn Charset.uses(c: Charset, char: u8) -> bool {
+    match c {
+        .Only(chars) => char == ' ' || chars.contains(char),
+        _ => true,
+    }
+}
+
+/// The character of a repeated text at a position, if there is a text.
+pub fn Charset.letter(c: Charset, at: u64) -> Option<u8> {
+    match c {
+        .Text(chars) => .Some(chars[at % chars.len()]),
+        _ => .None,
+    }
+}

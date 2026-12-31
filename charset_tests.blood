@@ -1,0 +1,25 @@
+namespace bloodscii.charset
+
+priv fn named(name: str) -> Charset { Charset.named(name) ?? .All }
+
+test "names select digits and letters" {
+    assert named("digits").uses('7') && !named("digits").uses('a')
+    assert named("letters").uses('a') && named("letters").uses('Z')
+    assert !named("letters").uses('7')
+}
+
+test "own characters always include the space" {
+    let own = named("#.")
+    assert own.uses('#') && own.uses('.') && own.uses(' ') && !own.uses('@')
+}
+
+test "text loses its accents and unknown characters" {
+    assert (Charset.written("Héctor Peña ✨") ?? .All).letter(1) == Option.Some('e')
+    assert plain("ÁÉÍÓÚÜÑ áéíóúüñ çÇ ấ") == b"AEIOUUN aeiouun cC a"
+    assert plain("a✨b\nc") == b"ab c"
+}
+
+test "nothing to draw with is refused" {
+    assert Charset.named("") is .None
+    assert Charset.written("✨ ") is .None
+}

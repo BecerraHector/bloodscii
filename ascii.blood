@@ -14,15 +14,24 @@ priv const SHAPE_WEIGHT: f64 = 1.0
 /// On a light background its inverse darkens them.
 priv const COLOR_GAMMA: f64 = 0.6
 
+/// Cells darker than this stay empty when drawing with a text.
+priv const TEXT_START: f64 = 0.15
+
 /// Brightness and shape of every printable ASCII character.
 pub struct Atlas {
     /// Average ink per character, where the densest one is 1.0.
     priv means: Vec<f64>
     /// Ink pattern per character, centered on zero with unit length.
     priv shapes: Vec<f64>
+    priv charset: bloodscii.charset.Charset
+    /// The characters allowed, counted from the first.
+    priv allowed: Vec<u64>
 }
 
-pub fn Atlas.new() -> Atlas {
+pub fn Atlas.new() -> Atlas { Atlas.of(.All) }
+
+pub fn Atlas.of(charset: bloodscii.charset.Charset) -> Atlas {
+    let allowed: Vec<u64> = []
     let means: Vec<f64> = []
     let shapes: Vec<f64> = []
     let densest: f64 = 0.0
@@ -30,7 +39,11 @@ pub fn Atlas.new() -> Atlas {
         let sum: f64 = 0.0
         for i in 0..SAMPLES { sum += bloodscii.glyphs.COVERAGE[g * SAMPLES + i].to_f64() }
         let mean = sum / SAMPLES.to_f64()
-        densest = std.f64.max(densest, mean)
+        // The densest allowed character stands for full brightness.
+        if charset.uses((g + FIRST).to_u8()) {
+            allowed.push(g)
+            densest = std.f64.max(densest, mean)
+        }
         means.push(mean)
         let power: f64 = 0.0
         for i in 0..SAMPLES {
@@ -43,7 +56,7 @@ pub fn Atlas.new() -> Atlas {
         }
     }
     for m in mut means { m = m / densest }
-    Atlas { means, shapes }
+    Atlas { means, shapes, charset: charset.clone(), allowed }
 }
 
 /// Picks the character for a 4x8 cell of brightness values from 0.0 to 1.0.
@@ -51,12 +64,10 @@ pub fn Atlas.new() -> Atlas {
 /// A flat cell depends only on brightness. The more contrast a cell has, the
 /// more the direction and position of its edge decide.
 pub fn Atlas.pick(a: Atlas, tones: [f64]) -> u8 {
-    let sum: f64 = 0.0
-    for t in tones { sum += t }
-    let mean = sum / SAMPLES.to_f64()
+    let mean = average(tones)
     let best: u64 = 0
     let best_score: f64 = 1.0e9
-    for g in 0..COUNT {
+    for g in a.allowed {
         let match_sum: f64 = 0.0
         for i in 0..SAMPLES { match_sum += (tones[i] - mean) * a.shapes[g * SAMPLES + i] }
         let gap = mean - a.means[g]
@@ -250,6 +261,12 @@ pub struct Cell {
     b: u8
 }
 
+priv fn average(tones: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for t in tones { sum += t }
+    sum / tones.len().to_f64()
+}
+
 /// Chooses a character and a color for every cell of an image made by [[sample]].
 pub fn cells(grid: view image.Image, atlas: Atlas, levels: Levels) -> Vec<Cell> {
     let width = grid.w.to_u64()
@@ -267,7 +284,11 @@ pub fn cells(grid: view image.Image, atlas: Atlas, levels: Levels) -> Vec<Cell> 
                 }
             }
             let (r, g, b) = cell_color(grid, col, row, levels.tuning)
-            out.push(Cell { char: atlas.pick(tones), r, g, b })
+            let char = match atlas.charset.letter(row * cols + col) {
+                .Some(letter) => if average(tones) < TEXT_START { ' ' } else { letter },
+                .None => atlas.pick(tones),
+            }
+            out.push(Cell { char, r, g, b })
         }
     }
     out
@@ -310,11 +331,12 @@ pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -
 /// Draws a single image as `rows` lines of `cols` characters.
 pub fn render(
     source: view image.Image, orientation: u8, cols: u32, rows: u32, color: bool, tuning: Tuning = Tuning {},
+    charset: bloodscii.charset.Charset = .All,
 ) -> str fails { image.Error } {
     let grid = sample(source, orientation, cols, rows, tuning.light)?
     let histogram = Histogram.new()
     histogram.add(grid)
     let levels = histogram.levels()
     levels.tuning = tuning
-    draw(grid, Atlas.new(), levels, color)
+    draw(grid, Atlas.of(charset), levels, color)
 }

@@ -69,6 +69,22 @@ function readCells() {
   });
 }
 
+/** Applies the chosen characters. An empty box counts as no choice. */
+function setCharacters() {
+  const choice = $('characters').value;
+  $('own').hidden = choice !== 'own';
+  $('text').hidden = choice !== 'text';
+  if (!picture) return;
+  const kinds = { all: [0, ''], own: [1, $('own').value], text: [2, $('text').value] };
+  const [kind, text] = kinds[choice] ?? [1, choice];
+  const bytes = new TextEncoder().encode(text);
+  const usable = withBuffer(bytes.length, (at) => {
+    memory(at, bytes.length).set(bytes);
+    return engine.bsc_characters(picture.handle, kind, at, bytes.length);
+  });
+  if (!usable) engine.bsc_characters(picture.handle, 0, 0, 0);
+}
+
 const TEXT = 0;
 const HTML = 1;
 const COLOR_HTML = 2;
@@ -260,6 +276,7 @@ const load = guard(async (blob, name) => {
   // These suit one image, unlike the background.
   $('brightness').value = 0;
   $('contrast').value = 0;
+  setCharacters();
   layout();
   adjust();
   play();
@@ -350,10 +367,19 @@ function adjust() {
 }
 
 for (const id of ['brightness', 'contrast', 'light']) $(id).addEventListener('input', guard(adjust));
+for (const id of ['characters', 'own', 'text']) {
+  $(id).addEventListener('input', guard(() => {
+    setCharacters();
+    adjust();
+  }));
+}
+$('characters').addEventListener('change', () => $($('characters').value)?.focus());
 $('reset').addEventListener('click', guard(() => {
   $('brightness').value = 0;
   $('contrast').value = 0;
   $('light').checked = false;
+  $('characters').value = 'all';
+  setCharacters();
   adjust();
 }));
 $('adjust').addEventListener('click', () => {

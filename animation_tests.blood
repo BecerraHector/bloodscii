@@ -21,7 +21,7 @@ test "a GIF without a loop count plays once and restores the cursor" {
     provide { std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
         let bytes = blink(.None)
         let .Some(clip) = scan(bytes, 4, 2)? else { fail std.NotFound {} }
-        assert play(bytes, clip, false)? is .None
+        assert play(bytes, clip, bloodscii.ascii.Atlas.new(), false)? is .None
         let text = std.sys.Stdio.Capture.stdout_text()?
         assert drawn(text) == 2
         assert text.starts_with(HIDE_CURSOR)
@@ -36,7 +36,7 @@ test "a loop count repeats the animation that many extra times" {
     provide { std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
         let bytes = blink(.Some(1))
         let .Some(clip) = scan(bytes, 4, 2)? else { fail std.NotFound {} }
-        assert play(bytes, clip, false)? is .None
+        assert play(bytes, clip, bloodscii.ascii.Atlas.new(), false)? is .None
         assert drawn(std.sys.Stdio.Capture.stdout_text()?) == 4
     }
 }
@@ -49,7 +49,7 @@ test "Ctrl+C stops an endless animation" {
         // The fake delivers a signal only to a watcher that is already open.
         let held = std.sys.Signals.open([.Int])?
         std.sys.Signals.Test.inject(.Int)
-        let result = try run(bytes, clip, false, held)
+        let result = try run(bytes, clip, bloodscii.ascii.Atlas.new(), false, held)
         std.sys.Signals.close(move held)?
         let stopped = result?
         assert stopped == Option.Some(std.sys.Signal.Int)

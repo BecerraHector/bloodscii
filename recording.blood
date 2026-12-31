@@ -60,7 +60,7 @@ pub struct Recorder {
     priv drawn: u32
 }
 
-pub fn Recorder.new(move bytes: Vec<u8>, look: Look, move font: Font) -> Recorder fails { image.Error } {
+pub fn Recorder.new(move bytes: Vec<u8>, look: Look, move font: Font, charset: bloodscii.charset.Charset) -> Recorder fails { image.Error } {
     let w = look.cols.to_u64() * font.w
     let h = look.rows.to_u64() * font.h
     if w > 65_535 || h > 65_535 { fail image.Error.PixelLimit { w: w.to_u32(), h: h.to_u32() } }
@@ -69,7 +69,7 @@ pub fn Recorder.new(move bytes: Vec<u8>, look: Look, move font: Font) -> Recorde
     let palette = colors.choose(look.theme().paper, 1)
     let writer = bloodscii.gif.Writer.new(w.to_u32(), h.to_u32(), palette.rgb())
     Recorder {
-        bytes, look, font, atlas: bloodscii.ascii.Atlas.new(), reader,
+        bytes, look, font, atlas: bloodscii.ascii.Atlas.of(charset), reader,
         colors, palette, ready: false, writer, frames: 0, drawn: 0,
     }
 }

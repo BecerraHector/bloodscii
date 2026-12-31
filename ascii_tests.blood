@@ -154,3 +154,18 @@ test "the terminal palette uses the theme's own colors" {
     let white = render(solid(1, 1, 255, 255, 255, 255), 1, 1, 1, true, theme)?
     assert white.contains("\x1b[97m") && !white.contains("38;2")
 }
+
+test "a restricted set still follows brightness" {
+    let atlas = Atlas.of(bloodscii.charset.Charset.named("digits") ?? .All)
+    assert atlas.pick(flat(0.0)) == ' '
+    let full = atlas.pick(flat(1.0))
+    assert full >= '0' && full <= '9'
+    assert density(atlas, full) == 1.0
+}
+
+test "text repeats in order and leaves dark areas empty" {
+    let name = bloodscii.charset.Charset.written("Ana") ?? .All
+    let white = solid(1, 1, 255, 255, 255, 255)
+    assert render(white, 1, 5, 2, false, Tuning {}, name)? == "AnaAn\naAnaA\n"
+    assert render(solid(1, 1, 0, 0, 0, 255), 1, 3, 1, false, Tuning {}, name)?.trim().is_empty()
+}

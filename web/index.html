@@ -63,6 +63,18 @@
       <input id="contrast" type="range" min="-100" max="100" value="0">
       <output for="contrast">0</output>
     </div>
+    <div class="group grow">
+      <label for="characters">Characters</label>
+      <select id="characters">
+        <option value="all">All</option>
+        <option value="digits">Digits</option>
+        <option value="letters">Letters</option>
+        <option value="own">Your own</option>
+        <option value="text">Your text</option>
+      </select>
+      <input id="own" class="typed" type="text" aria-label="Your characters" value=".:-=+*#%@" autocomplete="off" spellcheck="false" hidden>
+      <input id="text" class="typed" type="text" aria-label="Your text" placeholder="Type a name" autocomplete="off" spellcheck="false" hidden>
+    </div>
     <div class="group">
       <label class="check"><input id="light" type="checkbox"> Light background</label>
       <button id="reset" type="button">Reset</button>

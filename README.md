@@ -44,6 +44,8 @@ bloodscii --color never logo.png # plain text
 bloodscii cat.gif                # play an animation, Ctrl+C to stop
 bloodscii --still cat.gif        # only its first frame
 bloodscii --palette amber photo.jpg  # one color, like an old screen
+bloodscii --text "Ana" photo.jpg     # draw with a name
+bloodscii --chars digits photo.jpg
 bloodscii --brightness 40 --contrast 20 night.jpg
 bloodscii --light photo.jpg      # for a light background
 ```
@@ -51,6 +53,7 @@ bloodscii --light photo.jpg      # for a light background
 - **Formats:** PNG, JPEG, WebP, GIF, BMP, TIFF, QOI, PPM and TGA.
 - **Animated GIFs:** play in a terminal, with the file's own speed and loop count. Many GIFs loop forever, so press Ctrl+C to stop. In a pipe they show their first frame. Animated WebP files always do.
 - **Color:** on in a terminal and off in a pipe. Use `--color always` or `--color never` to choose.
+- **Characters:** `--chars digits`, `--chars letters` or `--chars ' .:#'` limit which characters are used, still matched by shape. `--text` repeats a text in order, so color shows the picture. Accents are removed, because the output is ASCII.
 - **Palettes:** `--palette green`, `amber` or `sepia` draw in one color. `--palette terminal` uses the 16 colors of your terminal's theme.
 - **Photos:** JPEG orientation from EXIF is applied, so phone photos appear upright.
 
@@ -95,6 +98,7 @@ The page includes the JetBrains Mono font under the [SIL Open Font License](web/
 | `web.blood` | Functions exported to the web page |
 | `web/` | The page itself |
 | `exif.blood` | Photo orientation |
+| `charset.blood` | Choice of characters |
 | `tint.blood` | Color palettes |
 | `theme.blood` | Colors of saved pictures |
 | `glyphs.blood` | Generated character shapes |

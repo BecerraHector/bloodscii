@@ -91,3 +91,20 @@ test "--palette changes the colors" {
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\x1b[38;2;255;176;0m")
     }
 }
+
+test "--text and --chars choose the characters" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        std.sys.Fs.write("white.ppm", white())?
+        assert show_all(Options { width: .Some(4), text: .Some("Ana"), files: ["white.ppm"] }, Screen {}) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.starts_with("AnaA\n")
+        assert show_all(Options { width: .Some(4), chars: .Some("#"), files: ["white.ppm"] }, Screen {}) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("####\n####\n")
+    }
+}
+
+test "unusable characters exit with 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        assert show_all(Options { text: .Some("✨"), files: ["white.ppm"] }, Screen {}) == 2
+        assert show_all(Options { text: .Some("a"), chars: .Some("b"), files: ["white.ppm"] }, Screen {}) == 2
+    }
+}

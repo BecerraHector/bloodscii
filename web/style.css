@@ -97,6 +97,16 @@ button, .button, select {
 }
 select { background: var(--panel); }
 button:hover, select:hover, [aria-expanded="true"] { background: var(--ground); }
+.typed {
+  flex: 1 1 8em;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--stage);
+  color: var(--bone);
+  font: 16px "JetBrains Mono", monospace;
+}
 button:disabled { opacity: 0.5; cursor: default; }
 .primary { border-color: transparent; background: #c81d24; color: #fff; font-weight: 600; }
 .primary:hover { background: #b0161d; }

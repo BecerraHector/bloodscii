@@ -18,6 +18,10 @@ pub struct Options {
     color: Color = .Auto
     @cli.Command(help: "Colors to use; terminal takes them from your theme (default: original)")
     palette: bloodscii.tint.Palette = .Original
+    @cli.Command(help: "Characters to use: digits, letters, or your own such as ' .:#'")
+    chars: Option<str> = .None
+    @cli.Command(help: "Draw with this text, repeated; not with --chars")
+    text: Option<str> = .None
     @cli.Command(help: "Make the image brighter or darker, -100 to 100")
     brightness: i32 = 0
     @cli.Command(help: "Make the contrast stronger or softer, -100 to 100")
@@ -63,7 +67,7 @@ priv fn measure() -> Screen needs { std.sys.Fs, std.sys.Tty } {
 }
 
 /// Returns the ASCII version of an image file, or of its first frame.
-pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool, tuning: bloodscii.ascii.Tuning) -> str fails { image.Error } {
+pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool, tuning: bloodscii.ascii.Tuning, charset: bloodscii.charset.Charset) -> str fails { image.Error } {
     let source = image.decode(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
     let turn = bloodscii.exif.orientation(bytes)
     let (w, h) = if turn >= 5 { (source.h, source.w) } else { (source.w, source.h) }
@@ -72,7 +76,7 @@ pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool, tuning
         .Some(cols) => bloodscii.ascii.fit(w, h, cols, .None, screen.aspect),
         .None => bloodscii.ascii.fit(w, h, screen.cols, screen.rows, screen.aspect),
     }
-    bloodscii.ascii.render(source, turn, cols, rows, color, tuning)?
+    bloodscii.ascii.render(source, turn, cols, rows, color, tuning, charset)?
 }
 
 /// Prepares an animated GIF, or returns `None` for any other file.
@@ -83,6 +87,16 @@ fails { image.Error } {
     let max_cols = std.num.min<u32>(width ?? screen.cols, screen.cols)
     let (cols, rows) = bloodscii.ascii.fit(header.w, header.h, max_cols, screen.rows, screen.aspect)
     bloodscii.animation.scan(bytes, cols, rows)?
+}
+
+/// Reads --chars and --text. Returns `None` when they can't be used.
+priv fn charset(options: Options) -> Option<bloodscii.charset.Charset> {
+    match (options.chars, options.text) {
+        (.Some(_), .Some(_)) => .None,
+        (.Some(name), .None) => bloodscii.charset.Charset.named(name),
+        (.None, .Some(text)) => bloodscii.charset.Charset.written(text),
+        (.None, .None) => .Some(.All),
+    }
 }
 
 /// Shows every file and returns the exit code: 1 if any of them failed, or
@@ -103,6 +117,10 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Clock } {
         std.sys.Stdio.eprintln("bloodscii: no image given (try --help)")
         return 2
     }
+    let .Some(chosen) = charset(options) else {
+        std.sys.Stdio.eprintln("bloodscii: use either --chars or --text, with at least one printable ASCII character")
+        return 2
+    }
     let color = match options.color {
         .Always => true,
         .Never => false,
@@ -120,12 +138,12 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Clock } {
             if animate && animated(bytes, options.width, screen)? is .Some(found) {
                 let clip = found
                 clip.levels.tuning = tuning
-                if bloodscii.animation.play(bytes, clip, color)? is .Some(signal) {
+                if bloodscii.animation.play(bytes, clip, bloodscii.ascii.Atlas.of(chosen), color)? is .Some(signal) {
                     return (128 + signal.number()).to_u8()
                 }
                 continue
             }
-            let text = draw(bytes, options.width, screen, color, tuning)?
+            let text = draw(bytes, options.width, screen, color, tuning, chosen)?
             if !std.sys.Stdio.write_out_or_broken_pipe(text)? { return code }
             .None
         } catch {
