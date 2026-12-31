@@ -1,0 +1,158 @@
+/// Records an animation as a GIF of its ASCII version.
+namespace bloodscii.recording
+
+priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: 1_000_000 }
+
+/// Background, and the text color when color is off. The page uses the same two.
+priv const PAPER: (u8, u8, u8) = (13, 7, 9)
+priv const INK: (u8, u8, u8) = (246, 231, 198)
+
+priv const CHARS: u64 = 95
+
+/// Steps between the background and a full character color, for smooth edges.
+priv const SHADES: u64 = 16
+
+/// Pictures of the 95 printable characters.
+pub struct Font {
+    priv w: u64
+    priv h: u64
+    /// Shade of every pixel, one character after another.
+    priv shades: Vec<u8>
+    /// How many pixels of each character have each shade.
+    priv counts: Vec<u64>
+}
+
+/// Reads ink from 0 to 255, one character after another, row by row.
+/// Returns `None` when `ink` doesn't match the size.
+pub fn Font.new(ink: [u8], w: u32, h: u32) -> Option<Font> {
+    let size = w.to_u64() * h.to_u64()
+    if size == 0 || ink.len() != size * CHARS { return .None }
+    let shades: Vec<u8> = Vec.with_capacity(ink.len())
+    let counts: Vec<u64> = Vec.filled(CHARS * SHADES, 0)
+    for i in 0..ink.len() {
+        let shade = (ink[i].to_u64() * (SHADES - 1) + 127) / 255
+        shades.push(shade.to_u8())
+        counts[i / size * SHADES + shade] += 1
+    }
+    .Some(Font { w: w.to_u64(), h: h.to_u64(), shades, counts })
+}
+
+/// How the animation is shown.
+@derive(Copy)
+pub struct Look {
+    cols: u32
+    rows: u32
+    levels: bloodscii.ascii.Levels
+    color: bool
+}
+
+/// Reads the animation twice: first to choose the colors, then to draw it.
+pub struct Recorder {
+    priv bytes: Vec<u8>
+    priv look: Look
+    priv font: Font
+    priv atlas: bloodscii.ascii.Atlas
+    priv reader: image.GifReader
+    priv colors: bloodscii.palette.Colors
+    priv palette: bloodscii.palette.Palette
+    /// Whether the colors are chosen, so frames can be drawn.
+    priv ready: bool
+    priv writer: bloodscii.gif.Writer
+    priv frames: u32
+    priv drawn: u32
+}
+
+pub fn Recorder.new(move bytes: Vec<u8>, look: Look, move font: Font) -> Recorder fails { image.Error } {
+    let w = look.cols.to_u64() * font.w
+    let h = look.rows.to_u64() * font.h
+    if w > 65_535 || h > 65_535 { fail image.Error.PixelLimit { w: w.to_u32(), h: h.to_u32() } }
+    let reader = image.gif_open(bytes, CAPS)?
+    let colors = bloodscii.palette.Colors.new()
+    let palette = colors.choose(PAPER, 1)
+    let writer = bloodscii.gif.Writer.new(w.to_u32(), h.to_u32(), palette.rgb())
+    Recorder {
+        bytes, look, font, atlas: bloodscii.ascii.Atlas.new(), reader,
+        colors, palette, ready: false, writer, frames: 0, drawn: 0,
+    }
+}
+
+/// How much is done, from 0 to 100.
+pub fn Recorder.percent(r: Recorder) -> u32 {
+    if !r.ready { 0 } else if r.frames == 0 { 100 } else { r.drawn * 100 / r.frames }
+}
+
+/// Handles one frame. Returns true when the recording is complete.
+pub fn Recorder.step(mut r: Recorder) -> bool fails { image.Error } {
+    let next = bloodscii.animation.advance(r.bytes, mut r.reader)
+    if r.ready {
+        let .Some(frame) = next else { return true }
+        let cells = r.cells()?
+        r.writer.add(paint(cells, r.look, r.font, mut r.palette), bloodscii.animation.delay_ms(frame.delay_ms))
+        r.drawn += 1
+        if r.drawn < r.frames { return false }
+        r.writer.finish()
+        return true
+    }
+    if next is .Some(_) {
+        let cells = r.cells()?
+        count(cells, r.look, r.font, mut r.colors)
+        r.frames += 1
+        return false
+    }
+    r.palette = r.colors.choose(PAPER, bloodscii.gif.TRANSPARENT.to_u64())
+    r.ready = true
+    r.writer = bloodscii.gif.Writer.new(
+        r.look.cols * r.font.w.to_u32(), r.look.rows * r.font.h.to_u32(), r.palette.rgb(),
+    )
+    r.reader = image.gif_open(r.bytes, CAPS)?
+    r.frames == 0
+}
+
+/// The GIF, complete once [[Recorder.step]] returns true.
+pub fn Recorder.gif(r: Recorder) -> [u8] from { r } { r.writer.bytes() }
+
+priv fn Recorder.cells(r: Recorder) -> Vec<bloodscii.ascii.Cell> fails { image.Error } {
+    let grid = bloodscii.ascii.sample(r.reader.frame(), 1, r.look.cols, r.look.rows)?
+    bloodscii.ascii.cells(grid, r.atlas, r.look.levels)
+}
+
+priv fn mix(from: u8, to: u8, shade: u64) -> u8 {
+    ((from.to_u64() * (SHADES - 1 - shade) + to.to_u64() * shade + (SHADES - 1) / 2) / (SHADES - 1)).to_u8()
+}
+
+priv fn shaded(cell: bloodscii.ascii.Cell, color: bool, shade: u64) -> (u8, u8, u8) {
+    let ink = if color { (cell.r, cell.g, cell.b) } else { INK }
+    (mix(PAPER.0, ink.0, shade), mix(PAPER.1, ink.1, shade), mix(PAPER.2, ink.2, shade))
+}
+
+/// Adds the colors a frame needs.
+priv fn count(cells: [bloodscii.ascii.Cell], look: Look, font: Font, mut colors: bloodscii.palette.Colors) {
+    for cell in cells {
+        let char = (cell.char - ' ').to_u64()
+        for shade in 1..SHADES {
+            let pixels = font.counts[char * SHADES + shade]
+            if pixels > 0 { colors.add(shaded(cell, look.color, shade), pixels) }
+        }
+    }
+}
+
+/// Draws a frame as palette indexes.
+priv fn paint(cells: [bloodscii.ascii.Cell], look: Look, font: Font, mut palette: bloodscii.palette.Palette) -> Vec<u8> {
+    let cols = look.cols.to_u64()
+    let width = cols * font.w
+    let out: Vec<u8> = Vec.filled(width * look.rows.to_u64() * font.h, 0)
+    let indexes: [u8; 16] = [0; 16]
+    for i in 0..cells.len() {
+        let char = (cells[i].char - ' ').to_u64()
+        if char == 0 { continue }
+        for shade in 1..SHADES { indexes[shade] = palette.index(shaded(cells[i], look.color, shade)) }
+        let from = char * font.w * font.h
+        let to = i / cols * font.h * width + i % cols * font.w
+        for y in 0..font.h {
+            for x in 0..font.w {
+                out[to + y * width + x] = indexes[font.shades[from + y * font.w + x].to_u64()]
+            }
+        }
+    }
+    out
+}

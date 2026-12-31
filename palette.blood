@@ -1,0 +1,144 @@
+/// Reduces many colors to the few a GIF can hold.
+namespace bloodscii.palette
+
+/// Colors are grouped by their top five bits per channel.
+priv const BINS: u64 = 32_768
+
+/// Counts the colors in use.
+pub struct Colors {
+    priv counts: Vec<u64>
+    /// Red, green and blue added up for each group.
+    priv sums: Vec<u64>
+}
+
+pub struct Palette {
+    priv rgb: Vec<u8>
+    /// Closest entry plus one for each group, or 0 when not known yet.
+    priv closest: Vec<u16>
+}
+
+/// A group of similar colors: its average and how often it appears.
+@derive(Copy)
+priv struct Group {
+    color: (f64, f64, f64)
+    count: f64
+}
+
+/// Groups that will share one palette entry.
+priv struct Share {
+    groups: Vec<Group>
+    mean: (f64, f64, f64)
+    /// How far the groups are from the mean, on the channel where that is worst.
+    spread: f64
+    channel: u64
+}
+
+priv fn bin(color: (u8, u8, u8)) -> u64 {
+    ((color.0 >> 3).to_u64() << 10) | ((color.1 >> 3).to_u64() << 5) | (color.2 >> 3).to_u64()
+}
+
+pub fn Colors.new() -> Colors {
+    Colors { counts: Vec.filled(BINS, 0), sums: Vec.filled(BINS * 3, 0) }
+}
+
+pub fn Colors.add(mut c: Colors, color: (u8, u8, u8), count: u64) {
+    let at = bin(color)
+    c.counts[at] += count
+    c.sums[at * 3] += color.0.to_u64() * count
+    c.sums[at * 3 + 1] += color.1.to_u64() * count
+    c.sums[at * 3 + 2] += color.2.to_u64() * count
+}
+
+priv fn channel_of(color: (f64, f64, f64), channel: u64) -> f64 {
+    if channel == 0 { color.0 } else if channel == 1 { color.1 } else { color.2 }
+}
+
+priv fn share(move groups: Vec<Group>) -> Share {
+    let total: f64 = 0.0
+    let r: f64 = 0.0
+    let g: f64 = 0.0
+    let b: f64 = 0.0
+    for group in groups {
+        total += group.count
+        r += group.color.0 * group.count
+        g += group.color.1 * group.count
+        b += group.color.2 * group.count
+    }
+    let mean = (r / total, g / total, b / total)
+    let spread: f64 = 0.0
+    let widest: u64 = 0
+    for channel in 0..3u64 {
+        let sum: f64 = 0.0
+        for group in groups {
+            let d = channel_of(group.color, channel) - channel_of(mean, channel)
+            sum += d * d * group.count
+        }
+        if sum > spread {
+            spread = sum
+            widest = channel
+        }
+    }
+    Share { groups, mean, spread, channel: widest }
+}
+
+/// Picks up to `size` colors. `first` is always kept exactly.
+pub fn Colors.choose(c: Colors, first: (u8, u8, u8), size: u64) -> Palette {
+    let groups: Vec<Group> = []
+    for at in 0..BINS {
+        if c.counts[at] == 0 { continue }
+        let count = c.counts[at].to_f64()
+        let color = (c.sums[at * 3].to_f64() / count, c.sums[at * 3 + 1].to_f64() / count, c.sums[at * 3 + 2].to_f64() / count)
+        groups.push(Group { color, count })
+    }
+    let shares: Vec<Share> = []
+    if !groups.is_empty() { shares.push(share(groups)) }
+    // Keep splitting whichever share is the worst match for its own colors.
+    while !shares.is_empty() && shares.len() + 1 < size {
+        let worst: u64 = 0
+        for i in 1..shares.len() {
+            if shares[i].spread > shares[worst].spread { worst = i }
+        }
+        if shares[worst].spread < 0.01 { break }
+        let low: Vec<Group> = []
+        let high: Vec<Group> = []
+        let channel = shares[worst].channel
+        let middle = channel_of(shares[worst].mean, channel)
+        for group in shares[worst].groups {
+            if channel_of(group.color, channel) <= middle { low.push(group) } else { high.push(group) }
+        }
+        if low.is_empty() || high.is_empty() { break }
+        shares[worst] = share(low)
+        shares.push(share(high))
+    }
+    let rgb: Vec<u8> = [first.0, first.1, first.2]
+    for s in shares {
+        rgb.push(s.mean.0.round().to_u8())
+        rgb.push(s.mean.1.round().to_u8())
+        rgb.push(s.mean.2.round().to_u8())
+    }
+    Palette { rgb, closest: Vec.filled(BINS, 0) }
+}
+
+/// The colors as red, green and blue bytes.
+pub fn Palette.rgb(p: Palette) -> [u8] from { p } { p.rgb }
+
+/// Finds the closest entry to a color.
+pub fn Palette.index(mut p: Palette, color: (u8, u8, u8)) -> u8 {
+    let at = bin(color)
+    if p.closest[at] == 0 {
+        let best: u64 = 0
+        let best_gap: i32 = 1_000_000
+        for i in 0..p.rgb.len() / 3 {
+            let r = p.rgb[i * 3].to_i32() - color.0.to_i32()
+            let g = p.rgb[i * 3 + 1].to_i32() - color.1.to_i32()
+            let b = p.rgb[i * 3 + 2].to_i32() - color.2.to_i32()
+            let gap = r * r + g * g + b * b
+            if gap < best_gap {
+                best_gap = gap
+                best = i
+            }
+        }
+        p.closest[at] = (best + 1).to_u16()
+    }
+    (p.closest[at] - 1).to_u8()
+}

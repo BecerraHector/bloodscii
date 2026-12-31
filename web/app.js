@@ -12,6 +12,8 @@ const ADVANCE = 0.6;
 const LINE = 1.32;
 const ASCENT = 1.02;
 const SAVED_CELL = 10;
+// Longest side of a saved GIF, in pixels, while the letters stay readable.
+const GIF_SIDE = 1000;
 
 const ERRORS = {
   1: 'This file is damaged.',
@@ -100,6 +102,25 @@ function glyphsFor(w) {
   return set;
 }
 
+/** Width in pixels of each character in a saved GIF. */
+function gifCell() {
+  const longest = Math.max(picture.cols, picture.rows * LINE / ADVANCE);
+  return Math.min(10, Math.max(4, Math.floor(GIF_SIDE / longest)));
+}
+
+/** The same characters one after another, as the engine expects them. */
+function inkFor(w) {
+  const { h, alpha, stride } = glyphsFor(w);
+  const ink = new Uint8Array(95 * w * h);
+  for (let i = 0; i < 95; i++) {
+    for (let y = 0; y < h; y++) {
+      const from = y * stride + i * w;
+      ink.set(alpha.subarray(from, from + w), (i * h + y) * w);
+    }
+  }
+  return { ink, h };
+}
+
 function paint(target, w) {
   const { cols, rows, cells } = picture;
   const { h, alpha, stride } = glyphsFor(w);
@@ -162,6 +183,7 @@ function play(spent = 0) {
   clearTimeout(timer);
   const delay = picture ? engine.bsc_delay(picture.handle) : 0;
   $('pause').hidden = !delay;
+  $('gif').hidden = !delay;
   $('pause').textContent = paused ? 'Play' : 'Pause';
   if (!delay || paused) return;
   timer = setTimeout(guard(() => {
@@ -235,16 +257,65 @@ const load = guard(async (blob, name) => {
   say('');
 });
 
-function download(blob, extension) {
+/** Lets the page redraw and respond during long work, even in a background tab. */
+const breathe = () => new Promise((resume) => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => { channel.port1.close(); resume(); };
+  channel.port2.postMessage(0);
+});
+
+function check(status) {
+  if (status) throw new Error(ERRORS[status] ?? "The GIF couldn't be made.");
+}
+
+/** Records every frame of the animation, whether or not it is playing. */
+async function makeGif() {
+  const mine = engine;
+  const w = gifCell();
+  const { ink, h } = inkFor(w);
+  const job = withBuffer(ink.length, (at) => {
+    memory(at, ink.length).set(ink);
+    return withBuffer(8, (out) => {
+      check(engine.bsc_gif_open(picture.handle, at, ink.length, w, h, $('color').checked ? 1 : 0, out));
+      return new DataView(engine.memory.buffer).getBigUint64(out, true);
+    });
+  });
+  try {
+    let percent = 0;
+    while (percent < 100) {
+      const until = performance.now() + 30;
+      while (percent < 100 && performance.now() < until) {
+        percent = withBuffer(4, (out) => {
+          check(engine.bsc_gif_step(job, out));
+          return new DataView(engine.memory.buffer).getUint32(out, true);
+        });
+      }
+      say(percent ? `Making the GIF… ${percent}%` : 'Choosing colors…');
+      await breathe();
+      // Another action may have restarted the engine, and the recording with it.
+      if (engine !== mine) throw new Error("The GIF couldn't be made. Try again.");
+    }
+    const length = engine.bsc_gif_size(job) >>> 0;
+    return withBuffer(length, (at) => {
+      engine.bsc_gif_read(job, at, length);
+      return new Blob([memory(at, length).slice()], { type: 'image/gif' });
+    });
+  } finally {
+    if (engine === mine) engine.bsc_gif_close(job);
+  }
+}
+
+function download(blob, name, extension) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = `${picture.name}-ascii.${extension}`;
+  link.download = `${name}-ascii.${extension}`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
   say(`Saved ${link.download}`);
 }
 
 const savers = {
+  gif: makeGif,
   txt: () => new Blob([exportText(TEXT)], { type: 'text/plain' }),
   html: () => new Blob([exportText($('color').checked ? COLOR_HTML : HTML)], { type: 'text/html' }),
   png: () => {
@@ -270,7 +341,17 @@ $('copy').addEventListener('click', guard(async () => {
 }));
 for (const button of document.querySelectorAll('[data-save]')) {
   const kind = button.dataset.save;
-  button.addEventListener('click', guard(async () => picture && download(await savers[kind](), kind)));
+  button.addEventListener('click', guard(async () => {
+    if (!picture) return;
+    // The picture may change while a GIF is being made.
+    const { name } = picture;
+    button.disabled = true;
+    try {
+      download(await savers[kind](), name, kind);
+    } finally {
+      button.disabled = false;
+    }
+  }));
 }
 
 addEventListener('paste', (event) => {

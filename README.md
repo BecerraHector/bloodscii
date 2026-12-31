@@ -55,7 +55,7 @@ python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 
 ## The web page
 
-The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. To build and open it (needs `wasm-ld`, from the package `lld`):
+The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. Animated GIFs can be saved as animated ASCII GIFs. To build and open it (needs `wasm-ld`, from the package `lld`):
 
 ```sh
 ./tools/build-web.sh
@@ -71,6 +71,9 @@ The page includes the JetBrains Mono font under the [SIL Open Font License](web/
 | `main.blood` | Command line, terminal size and errors |
 | `ascii.blood` | Resizing, character matching and color |
 | `animation.blood` | GIF playback |
+| `recording.blood` | Draws an animation as an ASCII GIF |
+| `gif.blood` | GIF writer |
+| `palette.blood` | Choice of the 255 GIF colors |
 | `web.blood` | Functions exported to the web page |
 | `web/` | The page itself |
 | `exif.blood` | Photo orientation |

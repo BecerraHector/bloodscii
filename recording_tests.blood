@@ -1,0 +1,40 @@
+namespace bloodscii.recording
+
+/// A 1x1 GIF with a black frame (50 ms) and a white frame (70 ms).
+priv fn blink() -> Vec<u8> {
+    b"GIF89a\x01\x00\x01\x00\x81\x00\x00\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00\x21\xf9\x04\x00\x05\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x08\x04\x00\x01\x04\x04\x00\x21\xf9\x04\x00\x07\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x81\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00\x08\x04\x00\x03\x04\x04\x00\x3b"
+}
+
+/// A font where every character but the space is a solid block, 2x3 pixels.
+priv fn blocks() -> Font {
+    let ink: Vec<u8> = Vec.filled(95 * 6, 255)
+    for i in 0..6u64 { ink[i] = 0 }
+    let .Some(font) = Font.new(ink, 2, 3) else { assert false }
+    font
+}
+
+test "a recording has every frame, its delay and the page colors" {
+    let look = Look { cols: 2, rows: 2, levels: bloodscii.ascii.Levels { low: 0, high: 255 }, color: false }
+    let recorder = Recorder.new(blink(), look, blocks())?
+    let last: u32 = 0
+    while !recorder.step()? {
+        assert recorder.percent() >= last
+        last = recorder.percent()
+    }
+    assert recorder.percent() == 100
+    let bytes = recorder.gif()
+    let caps = image.Caps { max_pixels: 1000, max_chunks: 1000 }
+    let reader = image.gif_open(bytes, caps)?
+    let .Some(a) = image.gif_next(bytes, mut reader)? else { assert false }
+    assert a.delay_ms == 50 && reader.frame().w == 4 && reader.frame().h == 6
+    assert reader.frame().pixels[0] == 13 && reader.frame().pixels[1] == 7
+    let .Some(b) = image.gif_next(bytes, mut reader)? else { assert false }
+    assert b.delay_ms == 70
+    assert reader.frame().pixels[0] == 246 && reader.frame().pixels[1] == 231
+    assert image.gif_next(bytes, mut reader)? is .None
+}
+
+test "a font of the wrong size is refused" {
+    let ink: Vec<u8> = [0, 0]
+    assert Font.new(ink, 2, 3) is .None
+}

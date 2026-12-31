@@ -1,0 +1,59 @@
+namespace bloodscii.gif
+
+priv const CAPS: image.Caps = image.Caps { max_pixels: 1_000_000, max_chunks: 1000 }
+
+priv fn gray_palette() -> Vec<u8> {
+    let rgb: Vec<u8> = []
+    for i in 0..TRANSPARENT.to_u64() { for _ in 0..3u64 { rgb.push(i.to_u8()) } }
+    rgb
+}
+
+/// Pixels that fill the code table several times.
+priv fn noise(count: u64, seed: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let state = seed
+    for _ in 0..count {
+        state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
+        out.push(((state / 65_536) % 255).to_u8())
+    }
+    out
+}
+
+priv fn reds(frame: view image.Image) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..frame.w.to_u64() * frame.h.to_u64() { out.push(frame.pixels[i * 4]) }
+    out
+}
+
+test "frames, delays and endless looping survive a round trip" {
+    let first = noise(200 * 150, 1)
+    let second = first.clone()
+    for i in 0..500u64 { second[9000 + i] = (i % 255).to_u8() }
+    let writer = Writer.new(200, 150, gray_palette())
+    writer.add(first, 50)
+    writer.add(second, 120)
+    writer.finish()
+    let bytes = writer.bytes()
+    let reader = image.gif_open(bytes, CAPS)?
+    let .Some(a) = image.gif_next(bytes, mut reader)? else { assert false }
+    assert a.delay_ms == 50 && reds(reader.frame()) == first
+    let .Some(b) = image.gif_next(bytes, mut reader)? else { assert false }
+    assert b.delay_ms == 120 && reds(reader.frame()) == second
+    assert image.gif_next(bytes, mut reader)? is .None
+    assert reader.loop_count() == .Some(0)
+}
+
+test "an unchanged frame keeps its delay and costs little" {
+    let pixels = noise(100 * 100, 2)
+    let writer = Writer.new(100, 100, gray_palette())
+    writer.add(pixels, 50)
+    let before = writer.bytes().len()
+    writer.add(pixels, 70)
+    assert writer.bytes().len() - before < 40
+    writer.finish()
+    let bytes = writer.bytes()
+    let reader = image.gif_open(bytes, CAPS)?
+    let _ = image.gif_next(bytes, mut reader)?
+    let .Some(b) = image.gif_next(bytes, mut reader)? else { assert false }
+    assert b.delay_ms == 70 && reds(reader.frame()) == pixels
+}

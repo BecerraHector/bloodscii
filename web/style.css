@@ -61,12 +61,12 @@ canvas { display: block; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 28px;
+  gap: 12px 24px;
   padding: 14px max(20px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   background: var(--panel);
 }
 .group { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.grow { flex: 1 1 260px; flex-wrap: nowrap; }
+.grow { flex: 1 1 200px; flex-wrap: nowrap; }
 .tip, output { color: var(--soft); font-size: 14px; }
 output { flex: none; width: 5.5em; font-variant-numeric: tabular-nums; }
 
@@ -110,6 +110,7 @@ input[type="range"] { flex: 1; height: 44px; accent-color: var(--red); }
   #controls { gap: 8px 16px; }
   .grow { order: 1; flex-basis: 100%; }
   .save { order: 2; }
+  #copy { order: 1; }
   .tip { display: none; }
   .group { gap: 6px; }
   button, .button { padding: 0 9px; }

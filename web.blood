@@ -94,6 +94,12 @@ pub fn Session.text(s: Session) -> str fails { image.Error } {
     bloodscii.ascii.draw(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows)?, s.atlas, s.levels, false)
 }
 
+/// Starts recording the animation at the current size.
+pub fn Session.record(s: Session, move font: bloodscii.recording.Font, color: bool) -> bloodscii.recording.Recorder fails { image.Error } {
+    let look = bloodscii.recording.Look { cols: s.cols, rows: s.rows, levels: s.levels, color }
+    bloodscii.recording.Recorder.new(s.bytes.clone(), look, font)?
+}
+
 priv const HEX: str = "0123456789abcdef"
 
 priv fn push_hex(mut out: std.bytes.Bytes, value: u8) {
@@ -246,6 +252,59 @@ pub fn c_read(handle: u64, mut out: [u8]) -> bool {
     }) ?? false
 }
 
+/// Starts a GIF of the animation and writes its own handle, which outlives the session.
+/// `ink` holds the 95 printable characters as `w` by `h` pictures, from 0 to 255.
+@export("bsc_gif_open")
+pub fn c_gif_open(handle: u64, ink: [u8], w: u32, h: u32, color: bool, mut job: u64) -> i32 {
+    let .Some(font) = bloodscii.recording.Font.new(ink, w, h) else { return DAMAGED }
+    let result = std.hot.try_with_box<Session, Result<bloodscii.recording.Recorder, image.Error>>(handle, { s => try s.record(font, color) })
+    match result {
+        .None => NO_SESSION,
+        .Some(.Err(e)) => status(e),
+        .Some(.Ok(recorder)) => {
+            job = std.hot.box_new(recorder)
+            OK
+        }
+    }
+}
+
+/// Handles one frame and writes the progress. The GIF is complete at 100.
+@export("bsc_gif_step")
+pub fn c_gif_step(job: u64, mut percent: u32) -> i32 {
+    let result = std.hot.try_with_box_mut<bloodscii.recording.Recorder, Result<u32, image.Error>>(job, { mut r =>
+        match try r.step() {
+            .Ok(_) => .Ok(r.percent()),
+            .Err(e) => .Err(e),
+        }
+    })
+    match result {
+        .None => NO_SESSION,
+        .Some(.Err(e)) => status(e),
+        .Some(.Ok(done)) => {
+            percent = done
+            OK
+        }
+    }
+}
+
+@export("bsc_gif_size")
+pub fn c_gif_size(job: u64) -> u32 {
+    std.hot.try_with_box<bloodscii.recording.Recorder, u32>(job, { r => r.gif().len().to_u32() }) ?? 0
+}
+
+@export("bsc_gif_read")
+pub fn c_gif_read(job: u64, mut out: [u8]) -> bool {
+    std.hot.try_with_box<bloodscii.recording.Recorder, bool>(job, { r =>
+        let gif = r.gif()
+        if out.len() < gif.len() { return false }
+        for i in 0..gif.len() { out[i] = gif[i] }
+        true
+    }) ?? false
+}
+
+@export("bsc_gif_close")
+pub fn c_gif_close(job: u64) -> bool { std.hot.try_box_drop<bloodscii.recording.Recorder>(job) }
+
 /// Keeps every export in the module: a library holds only what its root calls.
 @export("bsc_root")
 pub fn root(run: bool) {
@@ -260,5 +319,12 @@ pub fn root(run: bool) {
     let _ = c_cells(handle, mut none)
     let _ = c_export(handle, 2)
     let _ = c_read(handle, mut none)
+    let job: u64 = 0
+    let percent: u32 = 0
+    let _ = c_gif_open(handle, none, 1, 1, true, mut job)
+    let _ = c_gif_step(job, mut percent)
+    let _ = c_gif_size(job)
+    let _ = c_gif_read(job, mut none)
+    let _ = c_gif_close(job)
     let _ = c_close(handle)
 }

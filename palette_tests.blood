@@ -1,0 +1,27 @@
+namespace bloodscii.palette
+
+priv fn color_at(p: Palette, index: u8) -> (u8, u8, u8) {
+    let at = index.to_u64() * 3
+    (p.rgb[at], p.rgb[at + 1], p.rgb[at + 2])
+}
+
+test "few colors are kept exactly" {
+    let colors = Colors.new()
+    colors.add((255, 0, 0), 10)
+    colors.add((0, 0, 255), 1)
+    let palette = colors.choose((13, 7, 9), 8)
+    assert color_at(palette, palette.index((13, 7, 9))) == (13, 7, 9)
+    assert color_at(palette, palette.index((255, 0, 0))) == (255, 0, 0)
+    assert color_at(palette, palette.index((0, 0, 255))) == (0, 0, 255)
+}
+
+test "many colors are reduced to close ones" {
+    let colors = Colors.new()
+    for v in 0..256u64 { colors.add((v.to_u8(), 0, 0), 1) }
+    let palette = colors.choose((0, 0, 0), 17)
+    assert palette.rgb().len() == 17 * 3
+    for v in 0..256u64 {
+        let red = color_at(palette, palette.index((v.to_u8(), 0, 0))).0.to_u64()
+        assert (if red > v { red - v } else { v - red }) <= 16
+    }
+}
