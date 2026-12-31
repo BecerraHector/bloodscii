@@ -4,6 +4,10 @@ See images in your terminal as colored ASCII art, with characters matched by sha
 
 ![A sunset over mountains drawn with colored ASCII characters](docs/demo.png)
 
+It also plays animated GIFs:
+
+![A blue ball orbiting an orange sun, drawn with colored ASCII characters](docs/demo.gif)
+
 ## Get started
 
 You need [Blood](https://blood-lang.org) and Clang 16 or newer. The project pins Blood 0.0.28, because the language is pre-alpha and still changes a lot.
