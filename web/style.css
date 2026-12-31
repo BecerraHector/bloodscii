@@ -110,6 +110,8 @@ button:hover, select:hover, [aria-expanded="true"] { background: var(--ground); 
 button:disabled { opacity: 0.5; cursor: default; }
 .primary { border-color: transparent; background: #c81d24; color: #fff; font-weight: 600; }
 .primary:hover { background: #b0161d; }
+.recording { min-width: 7em; border-color: transparent; background: #c81d24; color: #fff; }
+.recording:hover { background: #b0161d; }
 /* Hidden from view, but still reachable with the keyboard. */
 #file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 :focus-visible, .button:has(+ #file:focus-visible) { outline: 3px solid var(--bone); outline-offset: 2px; }

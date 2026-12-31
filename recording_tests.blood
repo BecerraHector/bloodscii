@@ -38,3 +38,35 @@ test "a font of the wrong size is refused" {
     let ink: Vec<u8> = [0, 0]
     assert Font.new(ink, 2, 3) is .None
 }
+
+/// Two 1x1 frames: a full block and then a space.
+priv fn take(ends_ms: [u32]) -> Option<Take> {
+    Take.new([35, 255, 0, 0, 32, 0, 0, 0], 1, 1, ends_ms)
+}
+
+test "a live take keeps its frames, colors and timing" {
+    let .Some(shots) = take([104, 251]) else { assert false }
+    let look = Look { cols: 1, rows: 1, levels: bloodscii.ascii.Levels { low: 0, high: 255 }, color: true }
+    let recorder = Recorder.live(shots, look, blocks())?
+    while !recorder.step()? {}
+    assert recorder.percent() == 100
+    let bytes = recorder.gif()
+    let caps = image.Caps { max_pixels: 1000, max_chunks: 1000 }
+    let reader = image.gif_open(bytes, caps)?
+    let .Some(a) = image.gif_next(bytes, mut reader)? else { assert false }
+    assert a.delay_ms == 100 && reader.frame().w == 2 && reader.frame().h == 3
+    assert reader.frame().pixels[0] == 255 && reader.frame().pixels[1] == 0
+    let .Some(b) = image.gif_next(bytes, mut reader)? else { assert false }
+    // Rounding never adds up: the frames end at 100 and 250 ms.
+    assert b.delay_ms == 150
+    assert reader.frame().pixels[0] == 13 && reader.frame().pixels[1] == 7
+    assert image.gif_next(bytes, mut reader)? is .None
+}
+
+test "a damaged live take is refused" {
+    assert take([100]) is .None
+    assert take([200, 100]) is .None
+    assert take([]) is .None
+    assert Take.new([10, 0, 0, 0], 1, 1, [100]) is .None
+    assert Take.new([], 0, 1, [100]) is .None
+}

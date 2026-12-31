@@ -376,6 +376,25 @@ pub fn c_gif_open(handle: u64, ink: [u8], w: u32, h: u32, color: bool, mut job: 
     }
 }
 
+/// Starts a GIF of frames that were shown live and writes its own handle.
+/// `cells` holds them one after another, as [[c_cells]] writes them, and `ends_ms`
+/// when each one ends. `ink` is the same as in [[c_gif_open]].
+@export("bsc_gif_live")
+pub fn c_gif_live(
+    cells: [u8], cols: u32, rows: u32, ends_ms: [u32], light: bool, color: bool, ink: [u8], w: u32, h: u32, mut job: u64,
+) -> i32 {
+    let .Some(font) = bloodscii.recording.Font.new(ink, w, h) else { return DAMAGED }
+    let .Some(take) = bloodscii.recording.Take.new(cells, cols, rows, ends_ms) else { return DAMAGED }
+    let levels = bloodscii.ascii.Levels { low: 0, high: 255, tuning: bloodscii.ascii.Tuning { light } }
+    match try bloodscii.recording.Recorder.live(take, bloodscii.recording.Look { cols, rows, levels, color }, font) {
+        .Ok(recorder) => {
+            job = std.hot.box_new(recorder)
+            OK
+        }
+        .Err(e) => status(e),
+    }
+}
+
 /// Handles one frame and writes the progress. The GIF is complete at 100.
 @export("bsc_gif_step")
 pub fn c_gif_step(job: u64, mut percent: u32) -> i32 {
@@ -434,6 +453,7 @@ pub fn root(run: bool) {
     let job: u64 = 0
     let percent: u32 = 0
     let _ = c_gif_open(handle, none, 1, 1, true, mut job)
+    let _ = c_gif_live(none, 1, 1, [0], false, true, none, 1, 1, mut job)
     let _ = c_gif_step(job, mut percent)
     let _ = c_gif_size(job)
     let _ = c_gif_read(job, mut none)

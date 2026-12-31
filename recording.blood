@@ -1,4 +1,4 @@
-/// Records an animation as a GIF of its ASCII version.
+/// Records an animation or a live picture as a GIF of its ASCII version.
 namespace bloodscii.recording
 
 priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: 1_000_000 }
@@ -44,13 +44,110 @@ pub struct Look {
 
 priv fn Look.theme(l: Look) -> bloodscii.theme.Theme { bloodscii.theme.Theme.of(l.levels.tuning) }
 
-/// Reads the animation twice: first to choose the colors, then to draw it.
+/// Frames already turned into characters, as they were shown live.
+pub struct Take {
+    /// Four bytes per character: the character, then red, green and blue.
+    priv cells: Vec<u8>
+    /// Characters in each frame.
+    priv size: u64
+    /// When each frame ends, counted from the start.
+    priv ends_ms: Vec<u32>
+    priv next: u64
+}
+
+/// Returns `None` unless there is an end for every frame, in order, and only
+/// printable characters.
+pub fn Take.new(cells: [u8], cols: u32, rows: u32, ends_ms: [u32]) -> Option<Take> {
+    let size = cols.to_u64() * rows.to_u64()
+    if size == 0 || ends_ms.len() == 0 || cells.len() != size * ends_ms.len() * 4 { return .None }
+    for i in 1..ends_ms.len() {
+        if ends_ms[i] < ends_ms[i - 1] { return .None }
+    }
+    for i in 0..cells.len() / 4 {
+        if cells[i * 4] < ' ' || cells[i * 4] > '~' { return .None }
+    }
+    .Some(Take { cells: cells.to_vec(), size, ends_ms: ends_ms.to_vec(), next: 0 })
+}
+
+/// GIFs count time in hundredths of a second. Rounding the ends instead of the
+/// delays keeps the recording from drifting.
+priv fn hundredths(ms: u32) -> u32 { (ms + 5) / 10 }
+
+priv fn Take.advance(mut t: Take) -> Option<Shot> {
+    if t.next == t.ends_ms.len() { return .None }
+    let cells: Vec<bloodscii.ascii.Cell> = Vec.with_capacity(t.size)
+    for i in t.next * t.size..(t.next + 1) * t.size {
+        cells.push(bloodscii.ascii.Cell {
+            char: t.cells[i * 4], r: t.cells[i * 4 + 1], g: t.cells[i * 4 + 2], b: t.cells[i * 4 + 3],
+        })
+    }
+    let start = if t.next == 0 { 0 } else { hundredths(t.ends_ms[t.next - 1]) }
+    let delay_ms = (hundredths(t.ends_ms[t.next]) - start) * 10
+    t.next += 1
+    .Some(Shot { cells, delay_ms })
+}
+
+/// A GIF file being read.
+priv struct Clip {
+    bytes: Vec<u8>
+    atlas: bloodscii.ascii.Atlas
+    reader: image.GifReader
+}
+
+priv fn Clip.advance(mut c: Clip, look: Look) -> Option<Shot> fails { image.Error } {
+    let .Some(frame) = bloodscii.animation.advance(c.bytes, mut c.reader) else { return .None }
+    let grid = bloodscii.ascii.sample(c.reader.frame(), 1, look.cols, look.rows, look.levels.tuning.light)?
+    let cells = bloodscii.ascii.cells(grid, c.atlas, look.levels)
+    .Some(Shot { cells, delay_ms: bloodscii.animation.delay_ms(frame.delay_ms) })
+}
+
+/// One frame to record.
+priv struct Shot {
+    cells: Vec<bloodscii.ascii.Cell>
+    delay_ms: u32
+}
+
+priv enum Source { File(Clip), Live(Take) }
+
+/// Takes the source out to change it. The caller puts it back.
+priv fn Source.take(mut s: Source) -> Source {
+    std.mem.replace(mut s, .Live(Take { cells: [], size: 0, ends_ms: [], next: 0 }))
+}
+
+priv fn Source.advance(mut s: Source, look: Look) -> Option<Shot> fails { image.Error } {
+    match move s.take() {
+        .File(clip) => {
+            let shot = clip.advance(look)?
+            s = .File(clip)
+            shot
+        }
+        .Live(take) => {
+            let shot = take.advance()
+            s = .Live(take)
+            shot
+        }
+    }
+}
+
+/// Goes back to the first frame.
+priv fn Source.rewind(mut s: Source) fails { image.Error } {
+    match move s.take() {
+        .File(clip) => {
+            clip.reader = image.gif_open(clip.bytes, CAPS)?
+            s = .File(clip)
+        }
+        .Live(take) => {
+            take.next = 0
+            s = .Live(take)
+        }
+    }
+}
+
+/// Goes over the frames twice: first to choose the colors, then to draw them.
 pub struct Recorder {
-    priv bytes: Vec<u8>
     priv look: Look
     priv font: Font
-    priv atlas: bloodscii.ascii.Atlas
-    priv reader: image.GifReader
+    priv source: Source
     priv colors: bloodscii.palette.Colors
     priv palette: bloodscii.palette.Palette
     /// Whether the colors are chosen, so frames can be drawn.
@@ -60,17 +157,27 @@ pub struct Recorder {
     priv drawn: u32
 }
 
+/// Records a GIF file.
 pub fn Recorder.new(move bytes: Vec<u8>, look: Look, move font: Font, charset: bloodscii.charset.Charset) -> Recorder fails { image.Error } {
+    let reader = image.gif_open(bytes, CAPS)?
+    start(.File(Clip { bytes, atlas: bloodscii.ascii.Atlas.of(charset), reader }), look, font)?
+}
+
+/// Records frames that were shown live. `look` has the size they were taken at.
+pub fn Recorder.live(move take: Take, look: Look, move font: Font) -> Recorder fails { image.Error } {
+    if take.size != look.cols.to_u64() * look.rows.to_u64() { fail image.Error.Malformed }
+    start(.Live(take), look, font)?
+}
+
+priv fn start(move source: Source, look: Look, move font: Font) -> Recorder fails { image.Error } {
     let w = look.cols.to_u64() * font.w
     let h = look.rows.to_u64() * font.h
     if w > 65_535 || h > 65_535 { fail image.Error.PixelLimit { w: w.to_u32(), h: h.to_u32() } }
-    let reader = image.gif_open(bytes, CAPS)?
     let colors = bloodscii.palette.Colors.new()
     let palette = colors.choose(look.theme().paper, 1)
     let writer = bloodscii.gif.Writer.new(w.to_u32(), h.to_u32(), palette.rgb())
     Recorder {
-        bytes, look, font, atlas: bloodscii.ascii.Atlas.of(charset), reader,
-        colors, palette, ready: false, writer, frames: 0, drawn: 0,
+        look, font, source, colors, palette, ready: false, writer, frames: 0, drawn: 0,
     }
 }
 
@@ -81,19 +188,17 @@ pub fn Recorder.percent(r: Recorder) -> u32 {
 
 /// Handles one frame. Returns true when the recording is complete.
 pub fn Recorder.step(mut r: Recorder) -> bool fails { image.Error } {
-    let next = bloodscii.animation.advance(r.bytes, mut r.reader)
+    let next = r.source.advance(r.look)?
     if r.ready {
-        let .Some(frame) = next else { return true }
-        let cells = r.cells()?
-        r.writer.add(paint(cells, r.look, r.font, mut r.palette), bloodscii.animation.delay_ms(frame.delay_ms))
+        let .Some(shot) = next else { return true }
+        r.writer.add(paint(shot.cells, r.look, r.font, mut r.palette), shot.delay_ms)
         r.drawn += 1
         if r.drawn < r.frames { return false }
         r.writer.finish()
         return true
     }
-    if next is .Some(_) {
-        let cells = r.cells()?
-        count(cells, r.look, r.font, mut r.colors)
+    if next is .Some(shot) {
+        count(shot.cells, r.look, r.font, mut r.colors)
         r.frames += 1
         return false
     }
@@ -102,17 +207,12 @@ pub fn Recorder.step(mut r: Recorder) -> bool fails { image.Error } {
     r.writer = bloodscii.gif.Writer.new(
         r.look.cols * r.font.w.to_u32(), r.look.rows * r.font.h.to_u32(), r.palette.rgb(),
     )
-    r.reader = image.gif_open(r.bytes, CAPS)?
+    r.source.rewind()?
     r.frames == 0
 }
 
 /// The GIF, complete once [[Recorder.step]] returns true.
 pub fn Recorder.gif(r: Recorder) -> [u8] from { r } { r.writer.bytes() }
-
-priv fn Recorder.cells(r: Recorder) -> Vec<bloodscii.ascii.Cell> fails { image.Error } {
-    let grid = bloodscii.ascii.sample(r.reader.frame(), 1, r.look.cols, r.look.rows, r.look.levels.tuning.light)?
-    bloodscii.ascii.cells(grid, r.atlas, r.look.levels)
-}
 
 priv fn mix(from: u8, to: u8, shade: u64) -> u8 {
     ((from.to_u64() * (SHADES - 1 - shade) + to.to_u64() * shade + (SHADES - 1) / 2) / (SHADES - 1)).to_u8()

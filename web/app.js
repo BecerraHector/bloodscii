@@ -15,6 +15,10 @@ const ASCENT = 1.02;
 const SAVED_CELL = 10;
 // Longest side of a saved GIF, in pixels, while the letters stay readable.
 const GIF_SIDE = 1000;
+// Camera noise changes every letter, so its GIFs are smaller, with fewer frames.
+const LIVE_SIDE = 640;
+const LIVE_GAP_MS = 95;
+const LIVE_MAX_MS = 10_000;
 
 const ERRORS = {
   1: 'This file is damaged.',
@@ -29,6 +33,8 @@ let picture = null; // { handle, name, cols, rows, cells }
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let timer = 0;
 let camera = null; // { stream, video, wasPaused }
+let recording = null; // { started, frames, starts, cols, rows }
+let making = false; // Whether a camera GIF is being made.
 let request = 0; // Counts pictures asked for, so a late camera can tell it's no longer wanted.
 
 // Engine
@@ -48,6 +54,14 @@ function withBuffer(length, use) {
   const result = use(at);
   engine.blood_free(at, Math.max(length, 1));
   return result;
+}
+
+/** Lends a copy of `bytes` to the engine. */
+function withBytes(bytes, use) {
+  return withBuffer(bytes.length, (at) => {
+    memory(at, bytes.length).set(bytes);
+    return use(at);
+  });
 }
 
 function openBytes(bytes) {
@@ -124,10 +138,10 @@ function glyphsFor(w) {
   return set;
 }
 
-/** Width in pixels of each character in a saved GIF. */
-function gifCell() {
-  const longest = Math.max(picture.cols, picture.rows * LINE / ADVANCE);
-  return Math.min(10, Math.max(4, Math.floor(GIF_SIDE / longest)));
+/** Width in pixels of each character in a saved GIF, whose longest side is about `side`. */
+function gifCell({ cols, rows }, side) {
+  const longest = Math.max(cols, rows * LINE / ADVANCE);
+  return Math.min(10, Math.max(4, Math.floor(side / longest)));
 }
 
 /** The same characters one after another, as the engine expects them. */
@@ -209,6 +223,7 @@ function play(spent = 0) {
   $('gif').hidden = !delay;
   $('pause').textContent = paused ? 'Play' : 'Pause';
   $('camera').textContent = camera ? 'Stop camera' : 'Camera';
+  showRecording();
   if (!delay || paused) return;
   timer = setTimeout(guard(() => {
     const started = performance.now();
@@ -240,6 +255,7 @@ function guard(action) {
       if (error instanceof WebAssembly.RuntimeError) {
         clearTimeout(timer);
         picture = null;
+        recording = null;
         stopCamera();
         await startEngine();
         say('Something went wrong with this image. Try another one.', true);
@@ -378,6 +394,7 @@ function follow(mine, { w, h }) {
   let seen = mine.video.currentTime;
   const next = guard(() => {
     if (camera !== mine) return;
+    if (recording && performance.now() - recording.started >= LIVE_MAX_MS) finishRecording();
     if (!paused && mine.video.currentTime !== seen) {
       seen = mine.video.currentTime;
       const frame = grab();
@@ -385,11 +402,14 @@ function follow(mine, { w, h }) {
       // Turning a phone changes the shape of the picture.
       if (Math.abs(frame.h / frame.w - shape) > 0.02) {
         shape = frame.h / frame.w;
+        // Every frame of a GIF has the same size.
+        finishRecording();
         layout();
       } else {
         readCells();
         show();
       }
+      keepFrame();
     }
     requestAnimationFrame(next);
   });
@@ -399,10 +419,78 @@ function follow(mine, { w, h }) {
 /** Turns the camera off and leaves its last frame on the page. */
 function stopCamera() {
   if (!camera) return;
+  finishRecording();
   camera.stream.getTracks().forEach((track) => track.stop());
   paused = camera.wasPaused;
   camera = null;
   play();
+}
+
+// Recording the camera
+
+/** Shows the recording button, and locks what can't change halfway through. */
+function showRecording() {
+  const button = $('record');
+  button.hidden = !camera || (paused && !recording);
+  button.disabled = making;
+  const left = recording && Math.ceil((LIVE_MAX_MS - (performance.now() - recording.started)) / 1000);
+  const label = recording ? `Stop (${Math.max(0, left)} s)` : 'Record GIF';
+  if (button.textContent !== label) button.textContent = label;
+  button.classList.toggle('recording', Boolean(recording));
+  for (const id of ['width', 'light', 'reset']) $(id).disabled = Boolean(recording);
+}
+
+function startRecording() {
+  recording = { started: performance.now(), frames: [], starts: [], cols: picture.cols, rows: picture.rows };
+  keepFrame();
+}
+
+/** Adds the picture on the page to the recording, if enough time has passed. */
+function keepFrame() {
+  if (!recording) return;
+  const now = performance.now() - recording.started;
+  if (!recording.starts.length || now - recording.starts.at(-1) >= LIVE_GAP_MS) {
+    // Each frame gets its own copy of the characters, so this one can be kept.
+    recording.frames.push(picture.cells);
+    recording.starts.push(recording.starts.length ? now : 0);
+  }
+  showRecording();
+}
+
+/** Ends the recording, if there is one, and saves it. */
+function finishRecording() {
+  if (!recording) return;
+  const take = { ...recording, length: performance.now() - recording.started };
+  recording = null;
+  making = true;
+  showRecording();
+  guard(async () => {
+    try {
+      download(await makeLiveGif(take), 'camera', 'gif');
+    } finally {
+      making = false;
+      showRecording();
+    }
+  })();
+}
+
+/** Turns the recorded frames into a GIF. */
+function makeLiveGif({ frames, starts, length, cols, rows }) {
+  const w = gifCell({ cols, rows }, LIVE_SIDE);
+  const { ink, h } = inkFor(w);
+  const size = cols * rows * 4;
+  const cells = new Uint8Array(size * frames.length);
+  frames.forEach((frame, i) => cells.set(frame, i * size));
+  // Each frame lasts until the next one starts.
+  const ends = new Uint32Array([...starts.slice(1), length].map(Math.round));
+  const light = $('light').checked ? 1 : 0;
+  return runGif((out) => withBytes(cells, (cellsAt) => (
+    withBytes(new Uint8Array(ends.buffer), (endsAt) => (
+      withBytes(ink, (inkAt) => engine.bsc_gif_live(
+        cellsAt, cells.length, cols, rows, endsAt, ends.length, light, inColor() ? 1 : 0, inkAt, ink.length, w, h, out,
+      ))
+    ))
+  )));
 }
 
 /** Lets the page redraw and respond during long work, even in a background tab. */
@@ -417,16 +505,20 @@ function check(status) {
 }
 
 /** Records every frame of the animation, whether or not it is playing. */
-async function makeGif() {
-  const mine = engine;
-  const w = gifCell();
+function makeGif() {
+  const w = gifCell(picture, GIF_SIDE);
   const { ink, h } = inkFor(w);
-  const job = withBuffer(ink.length, (at) => {
-    memory(at, ink.length).set(ink);
-    return withBuffer(8, (out) => {
-      check(engine.bsc_gif_open(picture.handle, at, ink.length, w, h, inColor() ? 1 : 0, out));
-      return new DataView(engine.memory.buffer).getBigUint64(out, true);
-    });
+  return runGif((out) => withBytes(ink, (at) => (
+    engine.bsc_gif_open(picture.handle, at, ink.length, w, h, inColor() ? 1 : 0, out)
+  )));
+}
+
+/** Makes a GIF little by little. `open` starts it, writes its handle and returns a status. */
+async function runGif(open) {
+  const mine = engine;
+  const job = withBuffer(8, (out) => {
+    check(open(out));
+    return new DataView(engine.memory.buffer).getBigUint64(out, true);
   });
   try {
     let percent = 0;
@@ -510,7 +602,15 @@ $('adjust').addEventListener('click', () => {
   $('adjust').setAttribute('aria-expanded', String(!$('adjustments').hidden));
 });
 $('color').addEventListener('change', guard(adjust));
-$('pause').addEventListener('click', () => { paused = !paused; play(); });
+$('pause').addEventListener('click', () => {
+  paused = !paused;
+  finishRecording();
+  play();
+});
+$('record').addEventListener('click', guard(() => {
+  if (recording) finishRecording();
+  else if (camera && !making) startRecording();
+}));
 $('copy').addEventListener('click', guard(async () => {
   if (!picture) return;
   await navigator.clipboard.writeText(exportText(TEXT));
