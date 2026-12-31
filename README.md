@@ -2,7 +2,7 @@
 
 See images in your terminal as colored ASCII art, with characters matched by shape, not just brightness. Written in [Blood](https://blood-lang.org).
 
-![A skull with red eyes opening and closing its jaw, drawn with colored ASCII characters](docs/demo.gif)
+![A skull with red eyes opening and closing its jaw, drawn with colored ASCII characters](docs/skull.gif)
 
 It plays animated GIFs and shows still images:
 
