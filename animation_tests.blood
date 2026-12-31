@@ -1,0 +1,75 @@
+namespace bloodscii.animation
+
+/// A 1x1 GIF with a black frame and a white frame. `loops` is its NETSCAPE count.
+priv fn blink(loops: Option<u8>) -> Vec<u8> {
+    let bytes: Vec<u8> = b"GIF89a\x01\x00\x01\x00\x81\x00\x00\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00"
+    if loops is .Some(n) {
+        let head: Vec<u8> = b"\x21\xff\x0bNETSCAPE2.0\x03\x01"
+        for b in head { bytes.push(b) }
+        bytes.push(n)
+        bytes.push(0)
+        bytes.push(0)
+    }
+    let frames: Vec<u8> = b"\x21\xf9\x04\x00\x05\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x08\x04\x00\x01\x04\x04\x00\x21\xf9\x04\x00\x07\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x81\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00\x08\x04\x00\x03\x04\x04\x00\x3b"
+    for b in frames { bytes.push(b) }
+    bytes
+}
+
+priv fn drawn(text: str) -> u64 { text.split(FRAME_START).len() - 1 }
+
+test "a GIF without a loop count plays once and restores the cursor" {
+    provide { std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        let bytes = blink(.None)
+        let .Some(clip) = scan(bytes, 4, 2)? else { fail std.NotFound {} }
+        assert play(bytes, clip, false)? is .None
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        assert drawn(text) == 2
+        assert text.starts_with(HIDE_CURSOR)
+        assert text.ends_with(SHOW_CURSOR)
+        // Only the second frame moves back over the first.
+        assert text.split("\x1b[2A").len() == 2
+        assert std.sys.Signals.Test.open_count() == 0
+    }
+}
+
+test "a loop count repeats the animation that many extra times" {
+    provide { std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        let bytes = blink(.Some(1))
+        let .Some(clip) = scan(bytes, 4, 2)? else { fail std.NotFound {} }
+        assert play(bytes, clip, false)? is .None
+        assert drawn(std.sys.Stdio.Capture.stdout_text()?) == 4
+    }
+}
+
+test "Ctrl+C stops an endless animation" {
+    provide { std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        let bytes = blink(.Some(0))
+        let .Some(clip) = scan(bytes, 4, 2)? else { fail std.NotFound {} }
+        assert clip.plays is .None
+        // The fake delivers a signal only to a watcher that is already open.
+        let held = std.sys.Signals.open([.Int])?
+        std.sys.Signals.Test.inject(.Int)
+        let result = try run(bytes, clip, false, held)
+        std.sys.Signals.close(move held)?
+        let stopped = result?
+        assert stopped == Option.Some(std.sys.Signal.Int)
+        assert drawn(std.sys.Stdio.Capture.stdout_text()?) == 1
+    }
+}
+
+test "only animated GIFs are animations" {
+    assert scan(b"P6 1 1 255\n\xff\xff\xff", 4, 2)? is .None
+    // One complete frame followed by a cut: show it as a still image.
+    assert scan(blink(.None).slice(0, 50), 4, 2)? is .None
+}
+
+test "contrast is shared by every frame" {
+    let .Some(clip) = scan(blink(.None), 4, 2)? else { fail std.NotFound {} }
+    assert clip.levels.low == 0 && clip.levels.high == 255
+}
+
+test "very short delays use the browser default" {
+    assert delay_ns(0) == 100_000_000
+    assert delay_ns(10) == 100_000_000
+    assert delay_ns(20) == 20_000_000
+}

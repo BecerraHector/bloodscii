@@ -1,0 +1,93 @@
+/// Plays animated GIFs in the terminal.
+namespace bloodscii.animation
+
+priv const HIDE_CURSOR: str = "\x1b[?25l"
+priv const SHOW_CURSOR: str = "\x1b[?25h"
+
+/// These two make the terminal show a frame all at once, without tearing.
+priv const FRAME_START: str = "\x1b[?2026h"
+priv const FRAME_END: str = "\x1b[?2026l"
+
+/// Frames read to choose the contrast, so long animations still start quickly.
+priv const SCANNED_FRAMES: u64 = 64
+
+priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: 1_000_000 }
+
+/// What playback needs to know before the first frame.
+@derive(Copy)
+pub struct Clip {
+    cols: u32
+    rows: u32
+    levels: bloodscii.ascii.Levels
+    /// How many times to play, or `None` to play until stopped.
+    plays: Option<u32>
+}
+
+/// Moves to the next frame. A damaged frame ends the animation.
+priv fn advance(bytes: [u8], mut reader: image.GifReader) -> Option<image.GifFrame> {
+    image.gif_next(bytes, mut reader) ?? .None
+}
+
+/// Returns `None` when the file isn't a GIF with at least two frames.
+pub fn scan(bytes: [u8], cols: u32, rows: u32) -> Option<Clip> fails { image.Error } {
+    let .Some(header) = image.probe(bytes, CAPS) else { return .None }
+    if header.format != .Gif { return .None }
+    let reader = image.gif_open(bytes, CAPS)?
+    let histogram = bloodscii.ascii.Histogram.new()
+    let frames: u64 = 0
+    while frames < SCANNED_FRAMES && advance(bytes, mut reader) is .Some(_) {
+        histogram.add(bloodscii.ascii.sample(reader.frame(), 1, cols, rows)?)
+        frames += 1
+    }
+    if frames < 2 { return .None }
+    let plays: Option<u32> = match reader.loop_count() {
+        .None => .Some(1),
+        .Some(0) => .None,
+        .Some(n) => .Some(n + 1),
+    }
+    .Some(Clip { cols, rows, levels: histogram.levels(), plays })
+}
+
+/// Browsers treat delays of 10 ms or less as 100 ms, and many GIFs rely on it.
+priv fn delay_ns(ms: u32) -> u64 {
+    (if ms <= 10 { 100 } else { ms.to_u64() }) * 1_000_000
+}
+
+/// Plays a clip in place. Returns the signal that stopped it, if any.
+pub fn play(bytes: [u8], clip: Clip, color: bool) -> Option<std.sys.Signal>
+needs { std.sys.Stdio, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+    // Catch these signals so the cursor always comes back.
+    let watcher = std.sys.Signals.open([.Int, .Term, .Hup])?
+    let result = try run(bytes, clip, color, watcher)
+    let shown = try std.sys.Stdio.write_out(SHOW_CURSOR)
+    std.sys.Signals.close(move watcher)?
+    shown?
+    result?
+}
+
+priv fn run(bytes: [u8], clip: Clip, color: bool, watcher: std.sys.SignalWatcher) -> Option<std.sys.Signal>
+needs { std.sys.Stdio, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+    let atlas = bloodscii.ascii.Atlas.new()
+    std.sys.Stdio.write_out(HIDE_CURSOR)?
+    let first = true
+    let played: u32 = 0
+    let due = std.sys.Clock.now()
+    while clip.plays is .None || played < (clip.plays ?? 0) {
+        let .Ok(reader) = try image.gif_open(bytes, CAPS) else { return .None }
+        while advance(bytes, mut reader) is .Some(frame) {
+            // `scan` already accepted this file at this size, so neither step fails here.
+            let .Ok(grid) = try bloodscii.ascii.sample(reader.frame(), 1, clip.cols, clip.rows) else { return .None }
+            let text = bloodscii.ascii.draw(grid, atlas, clip.levels, color)
+            let back = if first { "" } else { "\x1b[${clip.rows}A\r" }
+            std.sys.Stdio.write_out("$FRAME_START$back$text$FRAME_END")?
+            first = false
+            // Subtract the time spent drawing, but never rush to catch up.
+            due += delay_ns(frame.delay_ms)
+            let now = std.sys.Clock.now()
+            if due < now { due = now }
+            if std.sys.Signals.wait(watcher, .Some(due - now))? is .Some(signal) { return .Some(signal) }
+        }
+        if clip.plays is .Some(_) { played += 1 }
+    }
+    .None
+}

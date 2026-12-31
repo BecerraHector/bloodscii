@@ -3,10 +3,10 @@ namespace bloodscii
 /// A 1x1 white binary PPM.
 priv fn white() -> Vec<u8> { b"P6 1 1 255\n\xff\xff\xff" }
 
-priv fn options(move files: Vec<str>) -> Options { Options { width: .Some(4), color: .Auto, files } }
+priv fn options(move files: Vec<str>) -> Options { Options { width: .Some(4), color: .Auto, still: false, files } }
 
 test "piped output is plain text" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
         std.sys.Fs.write("white.ppm", white())?
         assert show_all(options(["white.ppm"]), Screen {}) == 0
         let text = std.sys.Stdio.Capture.stdout_text()?
@@ -16,7 +16,7 @@ test "piped output is plain text" {
 }
 
 test "terminal output has color" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
         std.sys.Stdio.Capture.set_tty(true)
         std.sys.Fs.write("white.ppm", white())?
         assert show_all(options(["white.ppm"]), Screen {}) == 0
@@ -25,7 +25,7 @@ test "terminal output has color" {
 }
 
 test "a bad file is reported and the rest are still shown" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
         std.sys.Fs.write("note.txt", b"hello")?
         std.sys.Fs.write("white.ppm", white())?
         assert show_all(options(["missing.png", "note.txt", "white.ppm"]), Screen {}) == 1
@@ -36,9 +36,9 @@ test "a bad file is reported and the rest are still shown" {
 }
 
 test "bad arguments exit with 2" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
         assert show_all(options([]), Screen {}) == 2
-        let zero = Options { width: .Some(0), color: .Auto, files: ["white.ppm"] }
+        let zero = Options { width: .Some(0), color: .Auto, still: false, files: ["white.ppm"] }
         assert show_all(zero, Screen {}) == 2
     }
 }
@@ -50,4 +50,19 @@ test "the terminal's pixel size sets the cell shape" {
     assert screen.aspect == 2.2
     let unknown = Screen.from_winsize(std.sys.Winsize { rows: 50, cols: 100, x_pixels: 0, y_pixels: 0 })
     assert unknown.aspect == DEFAULT_ASPECT
+}
+
+test "GIFs play in a terminal, and stay still in a pipe or with --still" {
+    let gif: Vec<u8> = b"GIF89a\x01\x00\x01\x00\x81\x00\x00\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00\x21\xf9\x04\x00\x05\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x08\x04\x00\x01\x04\x04\x00\x21\xf9\x04\x00\x07\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x81\x00\x00\x00\xff\xff\xff\x00\x00\x00\x00\x00\x00\x08\x04\x00\x03\x04\x04\x00\x3b"
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        std.sys.Fs.write("blink.gif", gif)?
+        assert show_all(options(["blink.gif"]), Screen {}) == 0
+        assert !std.sys.Stdio.Capture.stdout_text()?.contains("\x1b[?25l")
+        std.sys.Stdio.Capture.set_tty(true)
+        let still = Options { still: true, ..options(["blink.gif"]) }
+        assert show_all(still, Screen {}) == 0
+        assert !std.sys.Stdio.Capture.stdout_text()?.contains("\x1b[?25l")
+        assert show_all(options(["blink.gif"]), Screen {}) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\x1b[?25l")
+    }
 }

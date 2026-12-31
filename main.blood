@@ -16,6 +16,8 @@ pub struct Options {
     width: Option<u32>
     @cli.Command(help: "When to use color: auto, always or never", default: "auto")
     color: Color
+    @cli.Command(help: "Show only the first frame of animated GIFs")
+    still: bool
     @cli.Command(positional: true, help: "Images to show (PNG, JPEG, WebP, GIF, BMP, TIFF, QOI, PPM, TGA)")
     files: Vec<str>
 }
@@ -52,10 +54,8 @@ priv fn measure() -> Screen needs { std.sys.Fs, std.sys.Tty } {
     }
 }
 
-/// Reads one image file and returns its ASCII version.
-pub fn draw(path: str, width: Option<u32>, screen: Screen, color: bool) -> str
-needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
-    let bytes = std.sys.Fs.read(path)?
+/// Returns the ASCII version of an image file, or of its first frame.
+pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool) -> str fails { image.Error } {
     let source = image.decode(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
     let turn = bloodscii.exif.orientation(bytes)
     let (w, h) = if turn >= 5 { (source.h, source.w) } else { (source.w, source.h) }
@@ -67,8 +67,20 @@ needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
     bloodscii.ascii.render(source, turn, cols, rows, color)?
 }
 
-/// Shows every file and returns the exit code: 1 if any of them failed.
-pub fn show_all(options: Options, screen: Screen) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+/// Prepares an animated GIF, or returns `None` for any other file.
+priv fn animated(bytes: [u8], width: Option<u32>, screen: Screen) -> Option<bloodscii.animation.Clip>
+fails { image.Error } {
+    let .Some(header) = image.probe(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS }) else { return .None }
+    // Frames are drawn over each other, so they must never wrap or scroll.
+    let max_cols = std.num.min<u32>(width ?? screen.cols, screen.cols)
+    let (cols, rows) = bloodscii.ascii.fit(header.w, header.h, max_cols, screen.rows, screen.aspect)
+    bloodscii.animation.scan(bytes, cols, rows)?
+}
+
+/// Shows every file and returns the exit code: 1 if any of them failed, or
+/// 128 plus the signal number if one stopped an animation.
+pub fn show_all(options: Options, screen: Screen) -> u8
+needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Clock } {
     if options.width is .Some(w) && (w == 0 || w > MAX_COLS) {
         std.sys.Stdio.eprintln("bloodscii: --width must be from 1 to $MAX_COLS")
         return 2
@@ -82,10 +94,18 @@ pub fn show_all(options: Options, screen: Screen) -> u8 needs { std.sys.Fs, std.
         .Never => false,
         .Auto => std.sys.Stdio.is_tty(1),
     }
+    let animate = !options.still && std.sys.Stdio.is_tty(1)
     let code: u8 = 0
     for path in options.files {
         let problem: Option<str> = try {
-            let text = draw(path, options.width, screen, color)?
+            let bytes = std.sys.Fs.read(path)?
+            if animate && animated(bytes, options.width, screen)? is .Some(clip) {
+                if bloodscii.animation.play(bytes, clip, color)? is .Some(signal) {
+                    return (128 + signal.number()).to_u8()
+                }
+                continue
+            }
+            let text = draw(bytes, options.width, screen, color)?
             if !std.sys.Stdio.write_out_or_broken_pipe(text)? { return code }
             .None
         } catch {
@@ -102,7 +122,7 @@ pub fn show_all(options: Options, screen: Screen) -> u8 needs { std.sys.Fs, std.
     code
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty, std.sys.Signals, std.sys.Clock } {
     try {
         let options = cli.parse<Options>(std.os.args())?
         show_all(options, measure())

@@ -21,9 +21,12 @@ blood build bloodscii.main -o ./bloodscii
 ./bloodscii photo.jpg              # fit the terminal
 ./bloodscii -w 120 a.png b.webp    # fixed width, several images
 ./bloodscii --color never logo.png # plain text
+./bloodscii cat.gif                # play an animation, Ctrl+C to stop
+./bloodscii --still cat.gif        # only its first frame
 ```
 
-- **Formats:** PNG, JPEG, WebP, GIF, BMP, TIFF, QOI, PPM and TGA. Animated images show their first frame.
+- **Formats:** PNG, JPEG, WebP, GIF, BMP, TIFF, QOI, PPM and TGA.
+- **Animated GIFs:** play in a terminal, with the file's own speed and loop count. Many GIFs loop forever, so press Ctrl+C to stop. In a pipe they show their first frame. Animated WebP files always do.
 - **Color:** on in a terminal and off in a pipe. Use `--color always` or `--color never` to choose.
 - **Photos:** JPEG orientation from EXIF is applied, so phone photos appear upright.
 
@@ -50,6 +53,7 @@ python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 |---|---|
 | `main.blood` | Command line, terminal size and errors |
 | `ascii.blood` | Resizing, character matching and color |
+| `animation.blood` | GIF playback |
 | `exif.blood` | Photo orientation |
 | `glyphs.blood` | Generated character shapes |
 

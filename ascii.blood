@@ -108,42 +108,57 @@ pub fn orient(source: view image.Image, orientation: u8) -> image.Image {
     image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
 }
 
-/// Brightness of every pixel, stretched so the image uses the full range.
-priv fn tones_of(source: view image.Image) -> Vec<f64> {
-    let count = source.w.to_u64() * source.h.to_u64()
-    let luma: Vec<u64> = Vec.with_capacity(count)
-    let histogram: Vec<u64> = Vec.filled(256, 0)
-    for i in 0..count {
-        let r = source.pixels[i * 4].to_u64()
-        let g = source.pixels[i * 4 + 1].to_u64()
-        let b = source.pixels[i * 4 + 2].to_u64()
-        let l = (r * 299 + g * 587 + b * 114 + 500) / 1000
-        histogram[l] += 1
-        luma.push(l)
-    }
+/// Counts pixels by brightness, over one image or several.
+pub struct Histogram {
+    priv counts: Vec<u64>
+}
+
+pub fn Histogram.new() -> Histogram { Histogram { counts: Vec.filled(256, 0) } }
+
+pub fn Histogram.add(mut h: Histogram, source: view image.Image) {
+    for i in 0..(source.w.to_u64() * source.h.to_u64()) { h.counts[luma(source, i)] += 1 }
+}
+
+/// The brightness values shown as empty and as full.
+@derive(Copy)
+pub struct Levels {
+    low: u64
+    high: u64
+}
+
+/// Picks levels that make the counted pixels use the full range.
+pub fn Histogram.levels(h: Histogram) -> Levels {
+    let total: u64 = 0
+    for n in h.counts { total += n }
     // Ignore the darkest and brightest 1% so a few pixels can't flatten the rest.
-    let cut = count / 100
+    let cut = total / 100
     let low: u64 = 0
-    let seen = histogram[0]
+    let seen = h.counts[0]
     while seen <= cut && low < 255 {
         low += 1
-        seen += histogram[low]
+        seen += h.counts[low]
     }
     let high: u64 = 255
-    seen = histogram[255]
+    seen = h.counts[255]
     while seen <= cut && high > 0 {
         high -= 1
-        seen += histogram[high]
+        seen += h.counts[high]
     }
     // An almost flat image has no contrast worth stretching.
-    if high < low + 16 {
-        low = 0
-        high = 255
-    }
-    let range = (high - low).to_f64()
-    let tones: Vec<f64> = Vec.with_capacity(count)
-    for l in luma { tones.push(std.f64.clamp((l.to_f64() - low.to_f64()) / range, 0.0, 1.0)) }
-    tones
+    if high < low + 16 { Levels { low: 0, high: 255 } } else { Levels { low, high } }
+}
+
+/// Brightness of pixel `i`, from 0 to 255.
+priv fn luma(source: view image.Image, i: u64) -> u64 {
+    let r = source.pixels[i * 4].to_u64()
+    let g = source.pixels[i * 4 + 1].to_u64()
+    let b = source.pixels[i * 4 + 2].to_u64()
+    (r * 299 + g * 587 + b * 114 + 500) / 1000
+}
+
+priv fn Levels.tone(levels: Levels, value: u64) -> f64 {
+    let range = (levels.high - levels.low).to_f64()
+    std.f64.clamp((value.to_f64() - levels.low.to_f64()) / range, 0.0, 1.0)
 }
 
 /// Average color of a cell, brightened for display as text.
@@ -170,25 +185,29 @@ priv fn channel(sum: u64, scale: f64) -> u8 {
     std.f64.clamp((sum.to_f64() * scale).round(), 0.0, 255.0).to_u8()
 }
 
-/// Draws an image as `rows` lines of `cols` characters.
-pub fn render(
-    source: view image.Image, orientation: u8, cols: u32, rows: u32, color: bool,
-) -> str fails { image.Error } {
+/// Resizes an image to the samples needed for `cols` by `rows` characters.
+pub fn sample(
+    source: view image.Image, orientation: u8, cols: u32, rows: u32,
+) -> image.Image fails { image.Error } {
     let w = cols * GRID_W.to_u32()
     let h = rows * GRID_H.to_u32()
     // Shrink before turning, so turning only touches a small image.
     let small = if orientation >= 5 { image.resize(source, h, w)? } else { image.resize(source, w, h)? }
-    let grid = orient(image.flatten_rgba(small, 0)?, orientation)
-    let tones = tones_of(grid)
-    let atlas = Atlas.new()
+    orient(image.flatten_rgba(small, 0)?, orientation)
+}
+
+/// Draws an image made by [[sample]], one line per row of characters.
+pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -> str {
+    let width = grid.w.to_u64()
     let out = std.bytes.Bytes.new()
     let cell: Vec<f64> = Vec.filled(SAMPLES, 0.0)
-    for row in 0..rows.to_u64() {
+    for row in 0..(grid.h.to_u64() / GRID_H) {
         let current: Option<(u8, u8, u8)> = .None
-        for col in 0..cols.to_u64() {
+        for col in 0..(width / GRID_W) {
             for y in 0..GRID_H {
                 for x in 0..GRID_W {
-                    cell[y * GRID_W + x] = tones[(row * GRID_H + y) * w.to_u64() + col * GRID_W + x]
+                    let at = (row * GRID_H + y) * width + col * GRID_W + x
+                    cell[y * GRID_W + x] = levels.tone(luma(grid, at))
                 }
             }
             let c = atlas.pick(cell)
@@ -207,4 +226,14 @@ pub fn render(
         out.push_byte('\n')
     }
     out.to_str() ?? ""
+}
+
+/// Draws a single image as `rows` lines of `cols` characters.
+pub fn render(
+    source: view image.Image, orientation: u8, cols: u32, rows: u32, color: bool,
+) -> str fails { image.Error } {
+    let grid = sample(source, orientation, cols, rows)?
+    let histogram = Histogram.new()
+    histogram.add(grid)
+    draw(grid, Atlas.new(), histogram.levels(), color)
 }
