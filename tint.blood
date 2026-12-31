@@ -1,0 +1,65 @@
+/// Palettes that replace the colors of an image.
+namespace bloodscii.tint
+
+@derive(cli.Value, Copy, Eq)
+pub enum Palette {
+    /// The colors of the image.
+    Original
+    /// The green of old monochrome screens.
+    Green
+    Amber
+    Sepia
+    /// The 16 colors of the terminal's theme.
+    Terminal
+}
+
+/// One color family.
+@derive(Copy)
+priv struct Family {
+    /// Full brightness on a dark background.
+    bright: (u8, u8, u8)
+    /// Full darkness on a light background.
+    deep: (u8, u8, u8)
+}
+
+priv fn Palette.family(p: Palette) -> Option<Family> {
+    match p {
+        .Original => .None,
+        .Green => .Some(Family { bright: (51, 255, 102), deep: (0, 70, 25) }),
+        .Amber => .Some(Family { bright: (255, 176, 0), deep: (92, 50, 0) }),
+        .Sepia => .Some(Family { bright: (240, 214, 170), deep: (72, 44, 20) }),
+        .Terminal => .None,
+    }
+}
+
+/// Whether the palette uses only brightness, not the hue of the image.
+pub fn Palette.single_hue(p: Palette) -> bool { p.family().is_some() }
+
+/// Colors a gray value. Palettes with many hues keep it gray.
+pub fn Palette.apply(p: Palette, gray: u8, light: bool) -> (u8, u8, u8) {
+    let .Some(family) = p.family() else { return (gray, gray, gray) }
+    let (from, to) = if light { (family.deep, (255u8, 255u8, 255u8)) } else { ((0u8, 0u8, 0u8), family.bright) }
+    (mix(from.0, to.0, gray), mix(from.1, to.1, gray), mix(from.2, to.2, gray))
+}
+
+priv fn mix(from: u8, to: u8, amount: u8) -> u8 {
+    ((from.to_u64() * (255 - amount.to_u64()) + to.to_u64() * amount.to_u64() + 127) / 255).to_u8()
+}
+
+/// The escape code for the closest of the terminal's 16 colors: 30 to 37, or 90
+/// to 97 for the bright ones.
+pub fn terminal_code(r: u8, g: u8, b: u8) -> u32 {
+    let high = std.num.max<u8>(r, std.num.max<u8>(g, b))
+    let low = std.num.min<u8>(r, std.num.min<u8>(g, b))
+    let range = high - low
+    // Almost no hue: black, dark gray, light gray or white.
+    if range.to_u32() * 10 < high.to_u32() * 3 || high < 16 {
+        return if high < 40 { 30 } else if high < 110 { 90 } else if high < 200 { 37 } else { 97 }
+    }
+    let middle = low + range / 2
+    let hue: u32 = 0
+    if r > middle { hue += 1 }
+    if g > middle { hue += 2 }
+    if b > middle { hue += 4 }
+    (if high < 160 { 30u32 } else { 90u32 }) + hue
+}

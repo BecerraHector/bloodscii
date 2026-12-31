@@ -129,6 +129,7 @@ pub struct Tuning {
     contrast: i32 = 0
     /// Draw dark characters for a light background.
     light: bool = false
+    palette: bloodscii.tint.Palette = .Original
 }
 
 /// Adjusts a brightness from 0.0 to 1.0.
@@ -189,6 +190,11 @@ priv fn Levels.tones(levels: Levels) -> Vec<f64> {
     out
 }
 
+/// Makes a brightness stand out against the background.
+priv fn strengthen(value: f64, tuning: Tuning) -> f64 {
+    std.f64.pow(tuning.curve(value), if tuning.light { 1.0 / COLOR_GAMMA } else { COLOR_GAMMA })
+}
+
 /// Average color of a cell, made stronger for display as text.
 priv fn cell_color(source: view image.Image, col: u64, row: u64, tuning: Tuning) -> (u8, u8, u8) {
     let width = source.w.to_u64()
@@ -203,9 +209,13 @@ priv fn cell_color(source: view image.Image, col: u64, row: u64, tuning: Tuning)
             b += source.pixels[at + 2].to_u64()
         }
     }
+    if tuning.palette.single_hue() {
+        // Weigh the channels as the eye does, since their hue is lost.
+        let gray = (r * 299 + g * 587 + b * 114).to_f64() / 1000.0 / SAMPLES.to_f64() / 255.0
+        return tuning.palette.apply(channel(255, strengthen(gray, tuning)), tuning.light)
+    }
     let peak = std.num.max<u64>(r, std.num.max<u64>(g, b)).to_f64() / SAMPLES.to_f64() / 255.0
-    let gamma = if tuning.light { 1.0 / COLOR_GAMMA } else { COLOR_GAMMA }
-    let target = std.f64.pow(tuning.curve(peak), gamma)
+    let target = strengthen(peak, tuning)
     // Black has no hue to scale, but low contrast can still turn it gray.
     if peak <= 0.0 {
         let gray = channel(255, target)
@@ -267,15 +277,21 @@ pub fn cells(grid: view image.Image, atlas: Atlas, levels: Levels) -> Vec<Cell> 
 pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -> str {
     let cols = grid.w.to_u64() / GRID_W
     let out = std.bytes.Bytes.new()
-    let current: Option<(u8, u8, u8)> = .None
+    let theme = levels.tuning.palette == .Terminal
+    // The color in use: an escape code, or an exact color.
+    let current: Option<(u32, u8, u8, u8)> = .None
     let col: u64 = 0
     for cell in cells(grid, atlas, levels) {
         // A space shows no color, so it never needs a new one.
         if color && cell.char != ' ' {
-            let next = (cell.r, cell.g, cell.b)
+            let next = if theme {
+                (bloodscii.tint.terminal_code(cell.r, cell.g, cell.b), 0u8, 0u8, 0u8)
+            } else {
+                (38u32, cell.r, cell.g, cell.b)
+            }
             let same = if current is .Some(old) { old == next } else { false }
             if !same {
-                out.push_str("\x1b[38;2;${next.0};${next.1};${next.2}m")
+                out.push_str(if theme { "\x1b[${next.0}m" } else { "\x1b[38;2;${next.1};${next.2};${next.3}m" })
                 current = .Some(next)
             }
         }

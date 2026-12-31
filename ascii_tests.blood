@@ -125,3 +125,32 @@ test "transparent pixels are blank on a light background too" {
     let clear = image.Image { w: 1, h: 1, pixels: [0, 0, 0, 0] }
     assert render(clear, 1, 1, 1, false, Tuning { light: true })? == " \n"
 }
+
+/// The color of a flat cell with the given adjustments.
+priv fn tinted(r: u8, g: u8, b: u8, tuning: Tuning) -> (u8, u8, u8) fails { image.Error } {
+    let grid = sample(solid(1, 1, r, g, b, 255), 1, 1, 1)?
+    let cell = cells(grid, Atlas.new(), Levels { low: 0, high: 255, tuning })[0]
+    (cell.r, cell.g, cell.b)
+}
+
+test "palettes follow brightness and ignore the original hue" {
+    assert tinted(255, 255, 255, Tuning { palette: .Green })? == (51, 255, 102)
+    assert tinted(255, 255, 255, Tuning { palette: .Amber })? == (255, 176, 0)
+    assert tinted(255, 255, 255, Tuning { palette: .Sepia })? == (240, 214, 170)
+    let red = tinted(255, 0, 0, Tuning { palette: .Green })?
+    assert red.1 > red.0 && red.1 > red.2 && red.1 < 255
+}
+
+test "palettes stay readable on a light background" {
+    let dark = tinted(0, 0, 0, Tuning { palette: .Amber, light: true })?
+    assert dark == (92, 50, 0)
+    assert tinted(255, 255, 255, Tuning { palette: .Amber, light: true })? == (255, 255, 255)
+}
+
+test "the terminal palette uses the theme's own colors" {
+    let theme = Tuning { palette: .Terminal }
+    assert render(solid(1, 1, 255, 30, 30, 255), 1, 1, 1, true, theme)?.contains("\x1b[91m")
+    assert render(solid(1, 1, 0, 0, 90, 255), 1, 1, 1, true, Tuning { palette: .Terminal, light: true })?.contains("\x1b[34m")
+    let white = render(solid(1, 1, 255, 255, 255, 255), 1, 1, 1, true, theme)?
+    assert white.contains("\x1b[97m") && !white.contains("38;2")
+}

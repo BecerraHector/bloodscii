@@ -66,8 +66,8 @@ canvas { display: block; }
   background: var(--panel);
 }
 .group { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.grow { flex: 1 1 200px; flex-wrap: nowrap; }
-.tip, output { color: var(--soft); font-size: 14px; }
+.grow { flex: 1 1 320px; flex-wrap: nowrap; }
+output { color: var(--soft); font-size: 14px; }
 output { flex: none; width: 5.5em; font-variant-numeric: tabular-nums; }
 
 #adjustments {
@@ -83,7 +83,7 @@ output { flex: none; width: 5.5em; font-variant-numeric: tabular-nums; }
 #adjustments output { width: 2.5em; }
 .light #stage { background: #fff; }
 
-button, .button {
+button, .button, select {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -95,7 +95,8 @@ button, .button {
   font: inherit;
   cursor: pointer;
 }
-button:hover, [aria-expanded="true"] { background: var(--ground); }
+select { background: var(--panel); }
+button:hover, select:hover, [aria-expanded="true"] { background: var(--ground); }
 button:disabled { opacity: 0.5; cursor: default; }
 .primary { border-color: transparent; background: #c81d24; color: #fff; font-weight: 600; }
 .primary:hover { background: #b0161d; }
@@ -128,7 +129,6 @@ input[type="range"] { flex: 1; height: 44px; accent-color: var(--red); }
   #adjustments label:not(.check) { width: 5em; }
   .save { order: 2; }
   #copy { order: 1; }
-  .tip { display: none; }
   .group { gap: 6px; }
-  button, .button { padding: 0 9px; }
+  button, .button, select { padding: 0 9px; }
 }

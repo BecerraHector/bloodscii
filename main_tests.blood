@@ -83,3 +83,11 @@ test "adjustments outside -100 to 100 exit with 2" {
         assert std.sys.Stdio.Capture.stderr_text()?.contains("--contrast must be from -100 to 100")
     }
 }
+
+test "--palette changes the colors" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        std.sys.Fs.write("white.ppm", white())?
+        assert show_all(Options { width: .Some(4), color: .Always, palette: .Amber, files: ["white.ppm"] }, Screen {}) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\x1b[38;2;255;176;0m")
+    }
+}

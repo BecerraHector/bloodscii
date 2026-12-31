@@ -16,6 +16,8 @@ pub struct Options {
     width: Option<u32> = .None
     @cli.Command(help: "When to use color: auto, always or never (default: auto)")
     color: Color = .Auto
+    @cli.Command(help: "Colors to use; terminal takes them from your theme (default: original)")
+    palette: bloodscii.tint.Palette = .Original
     @cli.Command(help: "Make the image brighter or darker, -100 to 100")
     brightness: i32 = 0
     @cli.Command(help: "Make the contrast stronger or softer, -100 to 100")
@@ -107,7 +109,8 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Clock } {
         .Auto => std.sys.Stdio.is_tty(1),
     }
     let tuning = bloodscii.ascii.Tuning {
-        brightness: options.brightness, contrast: options.contrast, light: options.light,
+        brightness: options.brightness, contrast: options.contrast,
+        light: options.light, palette: options.palette,
     }
     let animate = !options.still && std.sys.Stdio.is_tty(1)
     let code: u8 = 0

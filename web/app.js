@@ -60,7 +60,7 @@ function openBytes(bytes) {
 }
 
 function readCells() {
-  engine.bsc_tune(picture.handle, Number($('brightness').value), Number($('contrast').value), $('light').checked ? 1 : 0);
+  engine.bsc_tune(picture.handle, Number($('brightness').value), Number($('contrast').value), $('light').checked ? 1 : 0, Number($('color').value) || 0);
   const length = picture.cols * picture.rows * 4;
   picture.cells = withBuffer(length, (at) => {
     const status = engine.bsc_cells(picture.handle, at, length);
@@ -82,6 +82,8 @@ function exportText(format) {
 }
 
 // Drawing
+
+const inColor = () => $('color').value !== 'off';
 
 const glyphs = new Map();
 
@@ -126,7 +128,7 @@ function inkFor(w) {
 function paint(target, w) {
   const { cols, rows, cells } = picture;
   const { h, alpha, stride } = glyphsFor(w);
-  const color = $('color').checked;
+  const color = inColor();
   const { paper, ink } = $('light').checked ? LIGHT : DARK;
   const width = cols * w;
   if (target.width !== width || target.height !== rows * h) {
@@ -283,7 +285,7 @@ async function makeGif() {
   const job = withBuffer(ink.length, (at) => {
     memory(at, ink.length).set(ink);
     return withBuffer(8, (out) => {
-      check(engine.bsc_gif_open(picture.handle, at, ink.length, w, h, $('color').checked ? 1 : 0, out));
+      check(engine.bsc_gif_open(picture.handle, at, ink.length, w, h, inColor() ? 1 : 0, out));
       return new DataView(engine.memory.buffer).getBigUint64(out, true);
     });
   });
@@ -324,7 +326,7 @@ function download(blob, name, extension) {
 const savers = {
   gif: makeGif,
   txt: () => new Blob([exportText(TEXT)], { type: 'text/plain' }),
-  html: () => new Blob([exportText($('color').checked ? COLOR_HTML : HTML)], { type: 'text/html' }),
+  html: () => new Blob([exportText(inColor() ? COLOR_HTML : HTML)], { type: 'text/html' }),
   png: () => {
     const sheet = document.createElement('canvas');
     paint(sheet, SAVED_CELL);
@@ -358,7 +360,7 @@ $('adjust').addEventListener('click', () => {
   $('adjustments').hidden = !$('adjustments').hidden;
   $('adjust').setAttribute('aria-expanded', String(!$('adjustments').hidden));
 });
-$('color').addEventListener('change', guard(() => picture && show()));
+$('color').addEventListener('change', guard(adjust));
 $('pause').addEventListener('click', () => { paused = !paused; play(); });
 $('copy').addEventListener('click', guard(async () => {
   if (!picture) return;

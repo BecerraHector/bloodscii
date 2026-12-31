@@ -203,10 +203,20 @@ pub fn c_cols(handle: u64) -> u32 {
     std.hot.try_with_box<Session, u32>(handle, { s => s.cols }) ?? 0
 }
 
-/// Sets brightness and contrast, from -100 to 100, and the background.
+priv fn palette_of(number: u32) -> bloodscii.tint.Palette {
+    match number {
+        1 => .Green,
+        2 => .Amber,
+        3 => .Sepia,
+        _ => .Original,
+    }
+}
+
+/// Sets brightness and contrast, from -100 to 100, the background and the
+/// palette: 0 for the original colors, 1 for green, 2 for amber, 3 for sepia.
 @export("bsc_tune")
-pub fn c_tune(handle: u64, brightness: i32, contrast: i32, light: bool) -> i32 {
-    let tuning = bloodscii.ascii.Tuning { brightness, contrast, light }
+pub fn c_tune(handle: u64, brightness: i32, contrast: i32, light: bool, palette: u32) -> i32 {
+    let tuning = bloodscii.ascii.Tuning { brightness, contrast, light, palette: palette_of(palette) }
     std.hot.try_with_box_mut<Session, i32>(handle, { mut s =>
         s.tune(tuning)
         OK
@@ -337,7 +347,7 @@ pub fn root(run: bool) {
     let _ = c_open(none, mut handle)
     let _ = c_resize(handle, 1, 2.0)
     let _ = c_cols(handle)
-    let _ = c_tune(handle, 0, 0, false)
+    let _ = c_tune(handle, 0, 0, false, 0)
     let _ = c_delay(handle)
     let _ = c_next(handle)
     let _ = c_cells(handle, mut none)
