@@ -13,7 +13,7 @@ pub enum Style { Ascii, Braille }
 
 /// Show images in the terminal as colored ASCII.
 @derive(cli.Command)
-@cli.Command(name: "bloodscii", version: "0.3.0")
+@cli.Command(name: "bloodscii", version: "0.4.0")
 pub struct Options {
     @cli.Command(short: "w", help: "Width in characters, 1 to 1000 (default: fit the terminal)")
     width: Option<u32> = .None
