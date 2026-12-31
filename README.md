@@ -2,11 +2,11 @@
 
 See images in your terminal as colored ASCII art, with characters matched by shape, not just brightness. Written in [Blood](https://blood-lang.org).
 
+![A skull with red eyes opening and closing its jaw, drawn with colored ASCII characters](docs/demo.gif)
+
+It plays animated GIFs and shows still images:
+
 ![A sunset over mountains drawn with colored ASCII characters](docs/demo.png)
-
-It also plays animated GIFs:
-
-![A blue ball orbiting an orange sun, drawn with colored ASCII characters](docs/demo.gif)
 
 ## Get started
 
@@ -16,8 +16,10 @@ You need [Blood](https://blood-lang.org) and Clang 16 or newer. The project pins
 git clone https://github.com/BecerraHector/bloodscii.git
 cd bloodscii
 blood build bloodscii.main -o ./bloodscii
-./bloodscii photo.jpg
+./bloodscii examples/skull.gif
 ```
+
+The skull loops until you press Ctrl+C.
 
 ## Usage
 
