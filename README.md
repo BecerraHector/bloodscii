@@ -54,3 +54,7 @@ python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 | `glyphs.blood` | Generated character shapes |
 
 Run `blood check` and `blood test` after a change.
+
+## License
+
+[MIT](LICENSE)
