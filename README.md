@@ -4,7 +4,7 @@ See images in your terminal as colored ASCII art, with characters matched by sha
 
 ![A skull with red eyes opening and closing its jaw, drawn with colored ASCII characters](docs/skull.gif)
 
-It plays animated GIFs and shows still images:
+It plays animated GIFs and shows still images. It runs in the terminal, and in the browser at [becerrahector.github.io/bloodscii](https://becerrahector.github.io/bloodscii/), where your images never leave your device.
 
 ![A sunset over mountains drawn with colored ASCII characters](docs/demo.png)
 
@@ -53,6 +53,17 @@ The character shapes are measured from JetBrains Mono. To use another font (need
 python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 ```
 
+## The web page
+
+The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. To build and open it (needs `wasm-ld`, from the package `lld`):
+
+```sh
+./tools/build-web.sh
+python3 -m http.server -d dist
+```
+
+The page includes the JetBrains Mono font under the [SIL Open Font License](web/JetBrainsMono-OFL.txt).
+
 ## Development
 
 | File | Contents |
@@ -60,6 +71,8 @@ python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 | `main.blood` | Command line, terminal size and errors |
 | `ascii.blood` | Resizing, character matching and color |
 | `animation.blood` | GIF playback |
+| `web.blood` | Functions exported to the web page |
+| `web/` | The page itself |
 | `exif.blood` | Photo orientation |
 | `glyphs.blood` | Generated character shapes |
 
