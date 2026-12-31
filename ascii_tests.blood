@@ -169,3 +169,13 @@ test "text repeats in order and leaves dark areas empty" {
     assert render(white, 1, 5, 2, false, Tuning {}, name)? == "AnaAn\naAnaA\n"
     assert render(solid(1, 1, 0, 0, 0, 255), 1, 3, 1, false, Tuning {}, name)?.trim().is_empty()
 }
+
+test "contrast follows a live picture gradually and settles" {
+    let levels = Levels { low: 0, high: 255, tuning: Tuning { light: true } }
+    let target = Levels { low: 40, high: 201 }
+    let once = levels.follow(target)
+    assert once.low > 0 && once.low < 40 && once.high < 255 && once.high > 201
+    assert once.tuning.light
+    for _ in 0..100u64 { levels = levels.follow(target) }
+    assert levels.low == 40 && levels.high == 201
+}

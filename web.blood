@@ -38,6 +38,38 @@ priv fn shrink(source: view image.Image) -> image.Image fails { image.Error } {
     image.resize(source, w, h)?
 }
 
+/// Contrast levels that suit one image.
+priv fn measure(frame: view image.Image) -> bloodscii.ascii.Levels fails { image.Error } {
+    let (cols, rows) = bloodscii.ascii.fit(frame.w, frame.h, SCAN_COLS, .Some(SCAN_COLS), 2.0)
+    let histogram = bloodscii.ascii.Histogram.new()
+    histogram.add(bloodscii.ascii.sample(frame, 1, cols, rows)?)
+    histogram.levels()
+}
+
+/// Checks raw RGBA pixels from a camera.
+priv fn raw_frame(rgba: [u8], w: u32, h: u32) -> image.Image fails { image.Error } {
+    if w == 0 || h == 0 || rgba.len() != w.to_u64() * h.to_u64() * 4 { fail image.Error.Malformed }
+    image.Image { w, h, pixels: rgba.to_vec() }
+}
+
+/// Starts from a camera frame. Follow with [[Session.show_live]].
+pub fn Session.live(rgba: [u8], w: u32, h: u32) -> Session fails { image.Error } {
+    let frame = raw_frame(rgba, w, h)?
+    let levels = measure(frame)?
+    let (cols, rows) = bloodscii.ascii.fit(w, h, SCAN_COLS, .Some(SCAN_COLS), 2.0)
+    Session {
+        bytes: [], frame, reader: .None, delay: 0,
+        atlas: bloodscii.ascii.Atlas.new(), charset: .All, levels, cols, rows, out: "",
+    }
+}
+
+/// Replaces the picture with the next camera frame.
+pub fn Session.show_live(mut s: Session, rgba: [u8], w: u32, h: u32) fails { image.Error } {
+    let frame = raw_frame(rgba, w, h)?
+    s.levels = s.levels.follow(measure(frame)?)
+    s.frame = frame
+}
+
 /// Reads an image. Animated GIFs start on their first frame.
 pub fn Session.open(move bytes: Vec<u8>) -> Session fails { image.Error } {
     let decoded = image.decode(bytes, CAPS)?
@@ -46,11 +78,7 @@ pub fn Session.open(move bytes: Vec<u8>) -> Session fails { image.Error } {
     let clip = bloodscii.animation.scan(bytes, cols, rows)?
     let levels = match clip {
         .Some(found) => found.levels,
-        .None => {
-            let histogram = bloodscii.ascii.Histogram.new()
-            histogram.add(bloodscii.ascii.sample(frame, 1, cols, rows)?)
-            histogram.levels()
-        }
+        .None => measure(frame)?,
     }
     let session = Session {
         bytes, frame, reader: .None, delay: 0,
@@ -193,6 +221,29 @@ pub fn c_open(bytes: [u8], mut handle: u64) -> i32 {
         }
         .Err(e) => status(e),
     }
+}
+
+/// Opens a camera frame of raw RGBA pixels and writes its handle.
+@export("bsc_live_open")
+pub fn c_live_open(rgba: [u8], w: u32, h: u32, mut handle: u64) -> i32 {
+    match try Session.live(rgba, w, h) {
+        .Ok(session) => {
+            handle = std.hot.box_new(session)
+            OK
+        }
+        .Err(e) => status(e),
+    }
+}
+
+/// Shows the next camera frame.
+@export("bsc_live_next")
+pub fn c_live_next(handle: u64, rgba: [u8], w: u32, h: u32) -> i32 {
+    std.hot.try_with_box_mut<Session, i32>(handle, { mut s =>
+        match try s.show_live(rgba, w, h) {
+            .Ok(_) => OK,
+            .Err(e) => status(e),
+        }
+    }) ?? NO_SESSION
 }
 
 @export("bsc_close")
@@ -369,6 +420,8 @@ pub fn root(run: bool) {
     let handle: u64 = 0
     let none: [u8; 1] = [0]
     let _ = c_open(none, mut handle)
+    let _ = c_live_open(none, 1, 1, mut handle)
+    let _ = c_live_next(handle, none, 1, 1)
     let _ = c_resize(handle, 1, 2.0)
     let _ = c_cols(handle)
     let _ = c_tune(handle, 0, 0, false, 0)

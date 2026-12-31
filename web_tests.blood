@@ -86,3 +86,27 @@ test "the page can draw with text" {
     session.draw_with(.All)
     assert !session.text()?.contains("Ana")
 }
+
+/// Raw RGBA pixels of one gray value.
+priv fn raw(count: u64, value: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..count {
+        for _ in 0..3u64 { out.push(value) }
+        out.push(255)
+    }
+    out
+}
+
+test "live frames replace each other" {
+    let session = Session.live(raw(4, 0), 2, 2)?
+    let _ = session.resize(4, 1.0)
+    assert session.delay_ms() == 0
+    assert session.cells()?[0].char == ' '
+    session.show_live(raw(4, 255), 2, 2)?
+    assert session.cells()?[0].char != ' '
+}
+
+test "live frames of the wrong size are refused" {
+    assert (try Session.live(raw(3, 0), 2, 2)).is_err()
+    assert (try Session.live(raw(0, 0), 0, 2)).is_err()
+}

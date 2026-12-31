@@ -28,6 +28,8 @@ let engine;
 let picture = null; // { handle, name, cols, rows, cells }
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let timer = 0;
+let camera = null; // { stream, video, wasPaused }
+let request = 0; // Counts pictures asked for, so a late camera can tell it's no longer wanted.
 
 // Engine
 
@@ -203,9 +205,10 @@ function layout() {
 function play(spent = 0) {
   clearTimeout(timer);
   const delay = picture ? engine.bsc_delay(picture.handle) : 0;
-  $('pause').hidden = !delay;
+  $('pause').hidden = !delay && !camera;
   $('gif').hidden = !delay;
   $('pause').textContent = paused ? 'Play' : 'Pause';
+  $('camera').textContent = camera ? 'Stop camera' : 'Camera';
   if (!delay || paused) return;
   timer = setTimeout(guard(() => {
     const started = performance.now();
@@ -237,6 +240,7 @@ function guard(action) {
       if (error instanceof WebAssembly.RuntimeError) {
         clearTimeout(timer);
         picture = null;
+        stopCamera();
         await startEngine();
         say('Something went wrong with this image. Try another one.', true);
       } else {
@@ -260,19 +264,12 @@ async function convert(blob) {
   return new Uint8Array(await png.arrayBuffer());
 }
 
-const load = guard(async (blob, name) => {
-  say('Reading the image…');
-  let opened = openBytes(new Uint8Array(await blob.arrayBuffer()));
-  if (opened.status === UNSUPPORTED) {
-    const bytes = await convert(blob).catch(() => null);
-    if (bytes) opened = openBytes(bytes);
-  }
-  // Keep the current picture when the new one can't be shown.
-  if (opened.status) throw new Error(ERRORS[opened.status]);
+/** Replaces the picture on the page. */
+function present(handle, name, label) {
   clearTimeout(timer);
   if (picture) engine.bsc_close(picture.handle);
-  picture = { handle: opened.handle, name: name.replace(/\.[^.]+$/, '') || 'image' };
-  canvas.setAttribute('aria-label', `${name} as ASCII art`);
+  picture = { handle, name };
+  canvas.setAttribute('aria-label', label);
   // These suit one image, unlike the background.
   $('brightness').value = 0;
   $('contrast').value = 0;
@@ -281,7 +278,132 @@ const load = guard(async (blob, name) => {
   adjust();
   play();
   say('');
+}
+
+const load = guard(async (blob, name) => {
+  request += 1;
+  say('Reading the image…');
+  let opened = openBytes(new Uint8Array(await blob.arrayBuffer()));
+  if (opened.status === UNSUPPORTED) {
+    const bytes = await convert(blob).catch(() => null);
+    if (bytes) opened = openBytes(bytes);
+  }
+  // Keep the current picture when the new one can't be shown.
+  if (opened.status) throw new Error(ERRORS[opened.status]);
+  stopCamera();
+  present(opened.handle, name.replace(/\.[^.]+$/, '') || 'image', `${name} as ASCII art`);
 });
+
+// Camera
+
+const CAMERA_ERRORS = {
+  NotAllowedError: 'Camera access is blocked. Allow it in your browser and try again.',
+  NotFoundError: 'No camera was found.',
+  NotReadableError: 'The camera is being used by another program.',
+};
+
+const lens = document.createElement('canvas');
+
+/** Takes the current camera frame, mirrored, no larger than the letters need. */
+function grab() {
+  const { video } = camera;
+  const w = Math.min(video.videoWidth, Math.max(320, Number($('width').value) * 4));
+  const h = Math.max(1, Math.round(video.videoHeight * w / video.videoWidth));
+  if (lens.width !== w || lens.height !== h) {
+    lens.width = w;
+    lens.height = h;
+  }
+  const pen = lens.getContext('2d', { willReadFrequently: true });
+  pen.setTransform(-1, 0, 0, 1, w, 0);
+  pen.drawImage(video, 0, 0, w, h);
+  return { w, h, rgba: pen.getImageData(0, 0, w, h).data };
+}
+
+/** Passes a frame to one of the engine's camera functions. */
+function sendFrame({ w, h, rgba }, use) {
+  return withBuffer(rgba.length, (at) => {
+    memory(at, rgba.length).set(rgba);
+    return use(at, rgba.length, w, h);
+  });
+}
+
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't use the camera here.");
+  request += 1;
+  const mine = request;
+  say('Waiting for the camera…');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, facingMode: 'user' },
+      audio: false,
+    });
+  } catch (error) {
+    if (mine !== request) return;
+    throw new Error(CAMERA_ERRORS[error.name] ?? "The camera couldn't be started.");
+  }
+  const release = () => stream.getTracks().forEach((track) => track.stop());
+  try {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = stream;
+    await video.play();
+    // Another picture was opened while waiting for permission.
+    if (mine !== request) return release();
+    camera = { stream, video, wasPaused: paused };
+    paused = false;
+    const frame = grab();
+    const handle = withBuffer(8, (out) => {
+      check(sendFrame(frame, (at, length, w, h) => engine.bsc_live_open(at, length, w, h, out)));
+      return new DataView(engine.memory.buffer).getBigUint64(out, true);
+    });
+    present(handle, 'camera', 'Your camera as ASCII art');
+    stream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (camera?.stream !== stream) return;
+      stopCamera();
+      say('The camera was disconnected.', true);
+    });
+    follow(camera, frame);
+  } catch (error) {
+    release();
+    if (camera?.stream === stream) stopCamera();
+    throw error;
+  }
+}
+
+/** Shows new camera frames until the camera stops. */
+function follow(mine, { w, h }) {
+  let shape = h / w;
+  let seen = mine.video.currentTime;
+  const next = guard(() => {
+    if (camera !== mine) return;
+    if (!paused && mine.video.currentTime !== seen) {
+      seen = mine.video.currentTime;
+      const frame = grab();
+      check(sendFrame(frame, (at, length, fw, fh) => engine.bsc_live_next(picture.handle, at, length, fw, fh)));
+      // Turning a phone changes the shape of the picture.
+      if (Math.abs(frame.h / frame.w - shape) > 0.02) {
+        shape = frame.h / frame.w;
+        layout();
+      } else {
+        readCells();
+        show();
+      }
+    }
+    requestAnimationFrame(next);
+  });
+  requestAnimationFrame(next);
+}
+
+/** Turns the camera off and leaves its last frame on the page. */
+function stopCamera() {
+  if (!camera) return;
+  camera.stream.getTracks().forEach((track) => track.stop());
+  paused = camera.wasPaused;
+  camera = null;
+  play();
+}
 
 /** Lets the page redraw and respond during long work, even in a background tab. */
 const breathe = () => new Promise((resume) => {
@@ -291,7 +413,7 @@ const breathe = () => new Promise((resume) => {
 });
 
 function check(status) {
-  if (status) throw new Error(ERRORS[status] ?? "The GIF couldn't be made.");
+  if (status) throw new Error(ERRORS[status] ?? "The picture couldn't be made.");
 }
 
 /** Records every frame of the animation, whether or not it is playing. */
@@ -357,6 +479,7 @@ $('file').addEventListener('change', (event) => {
   if (file) load(file, file.name);
   event.target.value = '';
 });
+$('camera').addEventListener('click', guard(() => (camera ? stopCamera() : startCamera())));
 $('width').addEventListener('input', guard(() => picture && layout()));
 function adjust() {
   for (const id of ['brightness', 'contrast']) $(id).nextElementSibling.textContent = $(id).value;

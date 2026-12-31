@@ -76,7 +76,7 @@ python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 
 ## The web page
 
-The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. Animated GIFs can be saved as animated ASCII GIFs. Brightness, contrast and a light background are under Adjust. To build and open it (needs `wasm-ld`, from the package `lld`):
+The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. Animated GIFs can be saved as animated ASCII GIFs. Camera shows you live; pause to save a picture. The video never leaves your browser. Brightness, contrast and a light background are under Adjust. To build and open it (needs `wasm-ld`, from the package `lld`):
 
 ```sh
 ./tools/build-web.sh

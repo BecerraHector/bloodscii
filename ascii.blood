@@ -159,6 +159,16 @@ pub struct Levels {
     tuning: Tuning = Tuning {}
 }
 
+/// Moves part of the way to new levels, so a live picture doesn't flicker.
+pub fn Levels.follow(l: Levels, target: Levels) -> Levels {
+    Levels { low: approach(l.low, target.low), high: approach(l.high, target.high), tuning: l.tuning }
+}
+
+priv fn approach(from: u64, to: u64) -> u64 {
+    // Rounding up makes sure it arrives.
+    if to >= from { from + (to - from + 7) / 8 } else { from - (from - to + 7) / 8 }
+}
+
 /// Picks levels that make the counted pixels use the full range.
 pub fn Histogram.levels(h: Histogram) -> Levels {
     let total: u64 = 0
