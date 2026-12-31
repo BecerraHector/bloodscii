@@ -66,3 +66,20 @@ test "GIFs play in a terminal, and stay still in a pipe or with --still" {
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\x1b[?25l")
     }
 }
+
+test "--light draws for a light background" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        std.sys.Fs.write("white.ppm", white())?
+        let light = Options { width: .Some(4), light: true, files: ["white.ppm"] }
+        assert show_all(light, Screen {}) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.trim().is_empty()
+    }
+}
+
+test "adjustments outside -100 to 100 exit with 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        assert show_all(Options { brightness: 101, files: ["white.ppm"] }, Screen {}) == 2
+        assert show_all(Options { contrast: -101, files: ["white.ppm"] }, Screen {}) == 2
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--contrast must be from -100 to 100")
+    }
+}

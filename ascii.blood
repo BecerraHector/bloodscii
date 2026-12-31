@@ -11,6 +11,7 @@ priv const COUNT: u64 = 95
 priv const SHAPE_WEIGHT: f64 = 1.0
 
 /// Below 1.0 brightens colors, since a character leaves most of its cell dark.
+/// On a light background its inverse darkens them.
 priv const COLOR_GAMMA: f64 = 0.6
 
 /// Brightness and shape of every printable ASCII character.
@@ -119,11 +120,31 @@ pub fn Histogram.add(mut h: Histogram, source: view image.Image) {
     for i in 0..(source.w.to_u64() * source.h.to_u64()) { h.counts[luma(source, i)] += 1 }
 }
 
-/// The brightness values shown as empty and as full.
+/// Changes the user makes to a picture. The defaults change nothing.
+@derive(Copy)
+pub struct Tuning {
+    /// From -100 to 100.
+    brightness: i32 = 0
+    /// From -100 to 100.
+    contrast: i32 = 0
+    /// Draw dark characters for a light background.
+    light: bool = false
+}
+
+/// Adjusts a brightness from 0.0 to 1.0.
+pub fn Tuning.curve(t: Tuning, value: f64) -> f64 {
+    // A power curve lifts dark tones without washing out black or white.
+    let lifted = std.f64.pow(value, std.f64.exp2(0.0 - t.brightness.to_f64() / 50.0))
+    let slope = std.f64.exp2(t.contrast.to_f64() / 50.0)
+    std.f64.clamp((lifted - 0.5) * slope + 0.5, 0.0, 1.0)
+}
+
+/// The brightness values shown as empty and as full, before adjustments.
 @derive(Copy)
 pub struct Levels {
     low: u64
     high: u64
+    tuning: Tuning = Tuning {}
 }
 
 /// Picks levels that make the counted pixels use the full range.
@@ -156,13 +177,20 @@ priv fn luma(source: view image.Image, i: u64) -> u64 {
     (r * 299 + g * 587 + b * 114 + 500) / 1000
 }
 
-priv fn Levels.tone(levels: Levels, value: u64) -> f64 {
+/// How much ink each brightness from 0 to 255 needs.
+priv fn Levels.tones(levels: Levels) -> Vec<f64> {
     let range = (levels.high - levels.low).to_f64()
-    std.f64.clamp((value.to_f64() - levels.low.to_f64()) / range, 0.0, 1.0)
+    let out: Vec<f64> = []
+    for value in 0..256u64 {
+        let tone = std.f64.clamp((value.to_f64() - levels.low.to_f64()) / range, 0.0, 1.0)
+        let shown = levels.tuning.curve(tone)
+        out.push(if levels.tuning.light { 1.0 - shown } else { shown })
+    }
+    out
 }
 
-/// Average color of a cell, brightened for display as text.
-priv fn cell_color(source: view image.Image, col: u64, row: u64) -> (u8, u8, u8) {
+/// Average color of a cell, made stronger for display as text.
+priv fn cell_color(source: view image.Image, col: u64, row: u64, tuning: Tuning) -> (u8, u8, u8) {
     let width = source.w.to_u64()
     let r: u64 = 0
     let g: u64 = 0
@@ -176,8 +204,14 @@ priv fn cell_color(source: view image.Image, col: u64, row: u64) -> (u8, u8, u8)
         }
     }
     let peak = std.num.max<u64>(r, std.num.max<u64>(g, b)).to_f64() / SAMPLES.to_f64() / 255.0
-    if peak <= 0.0 { return (0, 0, 0) }
-    let scale = std.f64.pow(peak, COLOR_GAMMA) / peak / SAMPLES.to_f64()
+    let gamma = if tuning.light { 1.0 / COLOR_GAMMA } else { COLOR_GAMMA }
+    let target = std.f64.pow(tuning.curve(peak), gamma)
+    // Black has no hue to scale, but low contrast can still turn it gray.
+    if peak <= 0.0 {
+        let gray = channel(255, target)
+        return (gray, gray, gray)
+    }
+    let scale = target / peak / SAMPLES.to_f64()
     (channel(r, scale), channel(g, scale), channel(b, scale))
 }
 
@@ -186,14 +220,15 @@ priv fn channel(sum: u64, scale: f64) -> u8 {
 }
 
 /// Resizes an image to the samples needed for `cols` by `rows` characters.
+/// Transparent areas become the background: white if `light`, or else black.
 pub fn sample(
-    source: view image.Image, orientation: u8, cols: u32, rows: u32,
+    source: view image.Image, orientation: u8, cols: u32, rows: u32, light: bool = false,
 ) -> image.Image fails { image.Error } {
     let w = cols * GRID_W.to_u32()
     let h = rows * GRID_H.to_u32()
     // Shrink before turning, so turning only touches a small image.
     let small = if orientation >= 5 { image.resize(source, h, w)? } else { image.resize(source, w, h)? }
-    orient(image.flatten_rgba(small, 0)?, orientation)
+    orient(image.flatten_rgba(small, if light { 0xffffff } else { 0 })?, orientation)
 }
 
 /// One character and its color.
@@ -211,16 +246,17 @@ pub fn cells(grid: view image.Image, atlas: Atlas, levels: Levels) -> Vec<Cell> 
     let cols = width / GRID_W
     let rows = grid.h.to_u64() / GRID_H
     let out: Vec<Cell> = Vec.with_capacity(cols * rows)
+    let table = levels.tones()
     let tones: Vec<f64> = Vec.filled(SAMPLES, 0.0)
     for row in 0..rows {
         for col in 0..cols {
             for y in 0..GRID_H {
                 for x in 0..GRID_W {
                     let at = (row * GRID_H + y) * width + col * GRID_W + x
-                    tones[y * GRID_W + x] = levels.tone(luma(grid, at))
+                    tones[y * GRID_W + x] = table[luma(grid, at)]
                 }
             }
-            let (r, g, b) = cell_color(grid, col, row)
+            let (r, g, b) = cell_color(grid, col, row, levels.tuning)
             out.push(Cell { char: atlas.pick(tones), r, g, b })
         }
     }
@@ -257,10 +293,12 @@ pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -
 
 /// Draws a single image as `rows` lines of `cols` characters.
 pub fn render(
-    source: view image.Image, orientation: u8, cols: u32, rows: u32, color: bool,
+    source: view image.Image, orientation: u8, cols: u32, rows: u32, color: bool, tuning: Tuning = Tuning {},
 ) -> str fails { image.Error } {
-    let grid = sample(source, orientation, cols, rows)?
+    let grid = sample(source, orientation, cols, rows, tuning.light)?
     let histogram = Histogram.new()
     histogram.add(grid)
-    draw(grid, Atlas.new(), histogram.levels(), color)
+    let levels = histogram.levels()
+    levels.tuning = tuning
+    draw(grid, Atlas.new(), levels, color)
 }

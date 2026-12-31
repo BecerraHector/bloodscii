@@ -3,10 +3,6 @@ namespace bloodscii.recording
 
 priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: 1_000_000 }
 
-/// Background, and the text color when color is off. The page uses the same two.
-priv const PAPER: (u8, u8, u8) = (13, 7, 9)
-priv const INK: (u8, u8, u8) = (246, 231, 198)
-
 priv const CHARS: u64 = 95
 
 /// Steps between the background and a full character color, for smooth edges.
@@ -46,6 +42,8 @@ pub struct Look {
     color: bool
 }
 
+priv fn Look.theme(l: Look) -> bloodscii.theme.Theme { bloodscii.theme.Theme.of(l.levels.tuning) }
+
 /// Reads the animation twice: first to choose the colors, then to draw it.
 pub struct Recorder {
     priv bytes: Vec<u8>
@@ -68,7 +66,7 @@ pub fn Recorder.new(move bytes: Vec<u8>, look: Look, move font: Font) -> Recorde
     if w > 65_535 || h > 65_535 { fail image.Error.PixelLimit { w: w.to_u32(), h: h.to_u32() } }
     let reader = image.gif_open(bytes, CAPS)?
     let colors = bloodscii.palette.Colors.new()
-    let palette = colors.choose(PAPER, 1)
+    let palette = colors.choose(look.theme().paper, 1)
     let writer = bloodscii.gif.Writer.new(w.to_u32(), h.to_u32(), palette.rgb())
     Recorder {
         bytes, look, font, atlas: bloodscii.ascii.Atlas.new(), reader,
@@ -99,7 +97,7 @@ pub fn Recorder.step(mut r: Recorder) -> bool fails { image.Error } {
         r.frames += 1
         return false
     }
-    r.palette = r.colors.choose(PAPER, bloodscii.gif.TRANSPARENT.to_u64())
+    r.palette = r.colors.choose(r.look.theme().paper, bloodscii.gif.TRANSPARENT.to_u64())
     r.ready = true
     r.writer = bloodscii.gif.Writer.new(
         r.look.cols * r.font.w.to_u32(), r.look.rows * r.font.h.to_u32(), r.palette.rgb(),
@@ -112,7 +110,7 @@ pub fn Recorder.step(mut r: Recorder) -> bool fails { image.Error } {
 pub fn Recorder.gif(r: Recorder) -> [u8] from { r } { r.writer.bytes() }
 
 priv fn Recorder.cells(r: Recorder) -> Vec<bloodscii.ascii.Cell> fails { image.Error } {
-    let grid = bloodscii.ascii.sample(r.reader.frame(), 1, r.look.cols, r.look.rows)?
+    let grid = bloodscii.ascii.sample(r.reader.frame(), 1, r.look.cols, r.look.rows, r.look.levels.tuning.light)?
     bloodscii.ascii.cells(grid, r.atlas, r.look.levels)
 }
 
@@ -120,9 +118,11 @@ priv fn mix(from: u8, to: u8, shade: u64) -> u8 {
     ((from.to_u64() * (SHADES - 1 - shade) + to.to_u64() * shade + (SHADES - 1) / 2) / (SHADES - 1)).to_u8()
 }
 
-priv fn shaded(cell: bloodscii.ascii.Cell, color: bool, shade: u64) -> (u8, u8, u8) {
-    let ink = if color { (cell.r, cell.g, cell.b) } else { INK }
-    (mix(PAPER.0, ink.0, shade), mix(PAPER.1, ink.1, shade), mix(PAPER.2, ink.2, shade))
+priv fn shaded(cell: bloodscii.ascii.Cell, look: Look, shade: u64) -> (u8, u8, u8) {
+    let theme = look.theme()
+    let paper = theme.paper
+    let ink = if look.color { (cell.r, cell.g, cell.b) } else { theme.ink }
+    (mix(paper.0, ink.0, shade), mix(paper.1, ink.1, shade), mix(paper.2, ink.2, shade))
 }
 
 /// Adds the colors a frame needs.
@@ -131,7 +131,7 @@ priv fn count(cells: [bloodscii.ascii.Cell], look: Look, font: Font, mut colors:
         let char = (cell.char - ' ').to_u64()
         for shade in 1..SHADES {
             let pixels = font.counts[char * SHADES + shade]
-            if pixels > 0 { colors.add(shaded(cell, look.color, shade), pixels) }
+            if pixels > 0 { colors.add(shaded(cell, look, shade), pixels) }
         }
     }
 }
@@ -145,7 +145,7 @@ priv fn paint(cells: [bloodscii.ascii.Cell], look: Look, font: Font, mut palette
     for i in 0..cells.len() {
         let char = (cells[i].char - ' ').to_u64()
         if char == 0 { continue }
-        for shade in 1..SHADES { indexes[shade] = palette.index(shaded(cells[i], look.color, shade)) }
+        for shade in 1..SHADES { indexes[shade] = palette.index(shaded(cells[i], look, shade)) }
         let from = char * font.w * font.h
         let to = i / cols * font.h * width + i % cols * font.w
         for y in 0..font.h {

@@ -70,6 +70,19 @@ canvas { display: block; }
 .tip, output { color: var(--soft); font-size: 14px; }
 output { flex: none; width: 5.5em; font-variant-numeric: tabular-nums; }
 
+#adjustments {
+  order: 3;
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+#adjustments output { width: 2.5em; }
+.light #stage { background: #fff; }
+
 button, .button {
   display: inline-flex;
   align-items: center;
@@ -82,7 +95,7 @@ button, .button {
   font: inherit;
   cursor: pointer;
 }
-button:hover { background: var(--ground); }
+button:hover, [aria-expanded="true"] { background: var(--ground); }
 button:disabled { opacity: 0.5; cursor: default; }
 .primary { border-color: transparent; background: #c81d24; color: #fff; font-weight: 600; }
 .primary:hover { background: #b0161d; }
@@ -103,12 +116,16 @@ input[type="range"] { flex: 1; height: 44px; accent-color: var(--red); }
   color: #2a0509;
 }
 #status:empty { display: none; }
-#status.error { background: #c81d24; color: #fff; }
+.light #status { background: #2a0509; color: var(--bone); }
+#status.error, .light #status.error { background: #c81d24; color: #fff; }
 
 @media (max-width: 600px) {
   h1 { font-size: 26px; }
   #controls { gap: 8px 16px; }
   .grow { order: 1; flex-basis: 100%; }
+  #adjustments { gap: 0 16px; }
+  #adjustments .grow { order: 0; }
+  #adjustments label:not(.check) { width: 5em; }
   .save { order: 2; }
   #copy { order: 1; }
   .tip { display: none; }

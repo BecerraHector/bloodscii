@@ -5,8 +5,9 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('picture');
 const stage = $('stage');
 
-const PAPER = [13, 7, 9];
-const INK = [246, 231, 198];
+// Background, and the text color when color is off. Same as theme.blood.
+const DARK = { paper: [13, 7, 9], ink: [246, 231, 198] };
+const LIGHT = { paper: [255, 255, 255], ink: [42, 5, 9] };
 // JetBrains Mono: width and line height as a share of the font size.
 const ADVANCE = 0.6;
 const LINE = 1.32;
@@ -59,6 +60,7 @@ function openBytes(bytes) {
 }
 
 function readCells() {
+  engine.bsc_tune(picture.handle, Number($('brightness').value), Number($('contrast').value), $('light').checked ? 1 : 0);
   const length = picture.cols * picture.rows * 4;
   picture.cells = withBuffer(length, (at) => {
     const status = engine.bsc_cells(picture.handle, at, length);
@@ -125,6 +127,7 @@ function paint(target, w) {
   const { cols, rows, cells } = picture;
   const { h, alpha, stride } = glyphsFor(w);
   const color = $('color').checked;
+  const { paper, ink } = $('light').checked ? LIGHT : DARK;
   const width = cols * w;
   if (target.width !== width || target.height !== rows * h) {
     target.width = width;
@@ -132,13 +135,13 @@ function paint(target, w) {
   }
   const image = new ImageData(width, rows * h);
   const out = new Uint32Array(image.data.buffer);
-  out.fill(0xff000000 | (PAPER[2] << 16) | (PAPER[1] << 8) | PAPER[0]);
+  out.fill(0xff000000 | (paper[2] << 16) | (paper[1] << 8) | paper[0]);
   for (let i = 0; i < cols * rows; i++) {
     const char = cells[i * 4] - 32;
     if (char === 0) continue;
-    const r = (color ? cells[i * 4 + 1] : INK[0]) - PAPER[0];
-    const g = (color ? cells[i * 4 + 2] : INK[1]) - PAPER[1];
-    const b = (color ? cells[i * 4 + 3] : INK[2]) - PAPER[2];
+    const r = (color ? cells[i * 4 + 1] : ink[0]) - paper[0];
+    const g = (color ? cells[i * 4 + 2] : ink[1]) - paper[1];
+    const b = (color ? cells[i * 4 + 3] : ink[2]) - paper[2];
     const left = (i % cols) * w;
     const top = Math.floor(i / cols) * h;
     for (let y = 0; y < h; y++) {
@@ -148,7 +151,7 @@ function paint(target, w) {
         const a = alpha[from + x] / 255;
         if (a === 0) continue;
         out[to + x] = 0xff000000
-          | ((PAPER[2] + b * a) << 16) | ((PAPER[1] + g * a) << 8) | (PAPER[0] + r * a);
+          | ((paper[2] + b * a) << 16) | ((paper[1] + g * a) << 8) | (paper[0] + r * a);
       }
     }
   }
@@ -252,7 +255,11 @@ const load = guard(async (blob, name) => {
   if (picture) engine.bsc_close(picture.handle);
   picture = { handle: opened.handle, name: name.replace(/\.[^.]+$/, '') || 'image' };
   canvas.setAttribute('aria-label', `${name} as ASCII art`);
+  // These suit one image, unlike the background.
+  $('brightness').value = 0;
+  $('contrast').value = 0;
   layout();
+  adjust();
   play();
   say('');
 });
@@ -332,6 +339,25 @@ $('file').addEventListener('change', (event) => {
   event.target.value = '';
 });
 $('width').addEventListener('input', guard(() => picture && layout()));
+function adjust() {
+  for (const id of ['brightness', 'contrast']) $(id).nextElementSibling.textContent = $(id).value;
+  document.body.classList.toggle('light', $('light').checked);
+  if (!picture) return;
+  readCells();
+  show();
+}
+
+for (const id of ['brightness', 'contrast', 'light']) $(id).addEventListener('input', guard(adjust));
+$('reset').addEventListener('click', guard(() => {
+  $('brightness').value = 0;
+  $('contrast').value = 0;
+  $('light').checked = false;
+  adjust();
+}));
+$('adjust').addEventListener('click', () => {
+  $('adjustments').hidden = !$('adjustments').hidden;
+  $('adjust').setAttribute('aria-expanded', String(!$('adjustments').hidden));
+});
 $('color').addEventListener('change', guard(() => picture && show()));
 $('pause').addEventListener('click', () => { paused = !paused; play(); });
 $('copy').addEventListener('click', guard(async () => {
@@ -375,6 +401,8 @@ new ResizeObserver(guard(() => picture && show())).observe(stage);
 
 await guard(async () => {
   if (innerWidth < 600) $('width').value = 60;
+  // Browsers may restore the controls after a reload.
+  adjust();
   say('Loading…');
   await Promise.all([startEngine(), document.fonts.load('16px "JetBrains Mono"')]);
   const skull = await fetch('skull.gif');

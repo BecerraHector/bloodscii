@@ -88,3 +88,40 @@ test "orientation 8 turns the image counterclockwise" {
     assert turned.w == 1 && turned.h == 2
     assert turned.pixels[1] == 255 && turned.pixels[4] == 255
 }
+
+test "brightness lifts dark tones and keeps black and white" {
+    let bright = Tuning { brightness: 50 }
+    assert bright.curve(0.0) == 0.0 && bright.curve(1.0) == 1.0
+    assert bright.curve(0.2) > 0.3
+    assert (Tuning { brightness: -50 }).curve(0.2) < 0.1
+}
+
+test "contrast pushes tones apart or together" {
+    let strong = Tuning { contrast: 50 }
+    assert strong.curve(0.4) < 0.35 && strong.curve(0.6) > 0.65
+    let soft = Tuning { contrast: -50 }
+    assert soft.curve(0.1) > 0.2 && soft.curve(0.9) < 0.8
+}
+
+test "a light background swaps empty and full characters" {
+    let white = image.Image { w: 1, h: 1, pixels: [255, 255, 255, 255] }
+    let black = image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] }
+    let light = Tuning { light: true }
+    assert render(white, 1, 1, 1, false, light)? == " \n"
+    assert render(black, 1, 1, 1, false, light)? != " \n"
+    assert render(black, 1, 1, 1, false)? == " \n"
+}
+
+test "colors are brightened for dark backgrounds and darkened for light ones" {
+    let gray = image.Image { w: 1, h: 1, pixels: [128, 128, 128, 255] }
+    let grid = sample(gray, 1, 1, 1)?
+    let dark = cells(grid, Atlas.new(), Levels { low: 0, high: 255 })
+    let light = cells(grid, Atlas.new(), Levels { low: 0, high: 255, tuning: Tuning { light: true } })
+    let bright = cells(grid, Atlas.new(), Levels { low: 0, high: 255, tuning: Tuning { brightness: 50 } })
+    assert dark[0].r > 128 && light[0].r < 128 && bright[0].r > dark[0].r
+}
+
+test "transparent pixels are blank on a light background too" {
+    let clear = image.Image { w: 1, h: 1, pixels: [0, 0, 0, 0] }
+    assert render(clear, 1, 1, 1, false, Tuning { light: true })? == " \n"
+}

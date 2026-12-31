@@ -29,6 +29,8 @@ The skull loops until you press Ctrl+C.
 ./bloodscii --color never logo.png # plain text
 ./bloodscii cat.gif                # play an animation, Ctrl+C to stop
 ./bloodscii --still cat.gif        # only its first frame
+./bloodscii --brightness 40 --contrast 20 night.jpg
+./bloodscii --light photo.jpg      # for a light background
 ```
 
 - **Formats:** PNG, JPEG, WebP, GIF, BMP, TIFF, QOI, PPM and TGA.
@@ -36,7 +38,7 @@ The skull loops until you press Ctrl+C.
 - **Color:** on in a terminal and off in a pipe. Use `--color always` or `--color never` to choose.
 - **Photos:** JPEG orientation from EXIF is applied, so phone photos appear upright.
 
-It needs a terminal with 24-bit color and works best on a dark background.
+It needs a terminal with 24-bit color. On a light background, add `--light`.
 
 ## How it works
 
@@ -55,7 +57,7 @@ python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 
 ## The web page
 
-The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. Animated GIFs can be saved as animated ASCII GIFs. To build and open it (needs `wasm-ld`, from the package `lld`):
+The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. Animated GIFs can be saved as animated ASCII GIFs. Brightness, contrast and a light background are under Adjust. To build and open it (needs `wasm-ld`, from the package `lld`):
 
 ```sh
 ./tools/build-web.sh
@@ -77,6 +79,7 @@ The page includes the JetBrains Mono font under the [SIL Open Font License](web/
 | `web.blood` | Functions exported to the web page |
 | `web/` | The page itself |
 | `exif.blood` | Photo orientation |
+| `theme.blood` | Colors of saved pictures |
 | `glyphs.blood` | Generated character shapes |
 
 Run `blood check` and `blood test` after a change.

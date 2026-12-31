@@ -1,0 +1,14 @@
+/// Colors of saved pictures. The page uses the same ones.
+namespace bloodscii.theme
+
+@derive(Copy)
+pub struct Theme {
+    paper: (u8, u8, u8)
+    /// Text color when color is off.
+    ink: (u8, u8, u8)
+}
+
+pub const DARK: Theme = Theme { paper: (13, 7, 9), ink: (246, 231, 198) }
+pub const LIGHT: Theme = Theme { paper: (255, 255, 255), ink: (42, 5, 9) }
+
+pub fn Theme.of(tuning: bloodscii.ascii.Tuning) -> Theme { if tuning.light { LIGHT } else { DARK } }

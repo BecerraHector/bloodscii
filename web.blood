@@ -86,12 +86,15 @@ pub fn Session.resize(mut s: Session, cols: u32, aspect: f64) -> u32 {
     fit_rows
 }
 
+/// Changes how the picture looks from now on.
+pub fn Session.tune(mut s: Session, tuning: bloodscii.ascii.Tuning) { s.levels.tuning = tuning }
+
 pub fn Session.cells(s: Session) -> Vec<bloodscii.ascii.Cell> fails { image.Error } {
-    bloodscii.ascii.cells(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows)?, s.atlas, s.levels)
+    bloodscii.ascii.cells(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows, s.levels.tuning.light)?, s.atlas, s.levels)
 }
 
 pub fn Session.text(s: Session) -> str fails { image.Error } {
-    bloodscii.ascii.draw(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows)?, s.atlas, s.levels, false)
+    bloodscii.ascii.draw(bloodscii.ascii.sample(s.frame, 1, s.cols, s.rows, s.levels.tuning.light)?, s.atlas, s.levels, false)
 }
 
 /// Starts recording the animation at the current size.
@@ -107,11 +110,23 @@ priv fn push_hex(mut out: std.bytes.Bytes, value: u8) {
     out.push_byte(HEX.byte((value & 15).to_u64()))
 }
 
+priv fn push_color(mut out: std.bytes.Bytes, color: (u8, u8, u8)) {
+    push_hex(mut out, color.0)
+    push_hex(mut out, color.1)
+    push_hex(mut out, color.2)
+}
+
 /// A standalone page with the picture as text.
-pub fn html(cells: [bloodscii.ascii.Cell], cols: u64, color: bool) -> str {
+pub fn html(
+    cells: [bloodscii.ascii.Cell], cols: u64, color: bool, theme: bloodscii.theme.Theme = bloodscii.theme.DARK,
+) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>bloodscii</title>\n")
-    out.push_str("<body style=\"margin:0;background:#0d0709;color:#f6e7c6\">\n")
+    out.push_str("<body style=\"margin:0;background:#")
+    push_color(mut out, theme.paper)
+    out.push_str(";color:#")
+    push_color(mut out, theme.ink)
+    out.push_str("\">\n")
     out.push_str("<pre style=\"margin:16px;font:10px/1.32 'JetBrains Mono',monospace\">\n")
     let current: Option<(u8, u8, u8)> = .None
     let col: u64 = 0
@@ -122,9 +137,7 @@ pub fn html(cells: [bloodscii.ascii.Cell], cols: u64, color: bool) -> str {
             if !same {
                 if current is .Some(_) { out.push_str("</span>") }
                 out.push_str("<span style=\"color:#")
-                push_hex(mut out, cell.r)
-                push_hex(mut out, cell.g)
-                push_hex(mut out, cell.b)
+                push_color(mut out, next)
                 out.push_str("\">")
                 current = .Some(next)
             }
@@ -190,6 +203,16 @@ pub fn c_cols(handle: u64) -> u32 {
     std.hot.try_with_box<Session, u32>(handle, { s => s.cols }) ?? 0
 }
 
+/// Sets brightness and contrast, from -100 to 100, and the background.
+@export("bsc_tune")
+pub fn c_tune(handle: u64, brightness: i32, contrast: i32, light: bool) -> i32 {
+    let tuning = bloodscii.ascii.Tuning { brightness, contrast, light }
+    std.hot.try_with_box_mut<Session, i32>(handle, { mut s =>
+        s.tune(tuning)
+        OK
+    }) ?? NO_SESSION
+}
+
 /// Returns how long to show this frame in milliseconds, or 0 for a still image.
 @export("bsc_delay")
 pub fn c_delay(handle: u64) -> u32 {
@@ -235,7 +258,7 @@ pub fn c_export(handle: u64, format: u32) -> u32 {
             (try s.text()).unwrap_or("")
         } else {
             let cells: Vec<bloodscii.ascii.Cell> = (try s.cells()).unwrap_or([])
-            html(cells, s.cols.to_u64(), format == 2)
+            html(cells, s.cols.to_u64(), format == 2, bloodscii.theme.Theme.of(s.levels.tuning))
         }
         s.out = text
         s.out.len().to_u32()
@@ -314,6 +337,7 @@ pub fn root(run: bool) {
     let _ = c_open(none, mut handle)
     let _ = c_resize(handle, 1, 2.0)
     let _ = c_cols(handle)
+    let _ = c_tune(handle, 0, 0, false)
     let _ = c_delay(handle)
     let _ = c_next(handle)
     let _ = c_cells(handle, mut none)

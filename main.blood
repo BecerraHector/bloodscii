@@ -13,11 +13,17 @@ pub enum Color { Auto, Always, Never }
 @cli.Command(name: "bloodscii")
 pub struct Options {
     @cli.Command(short: "w", help: "Width in characters, 1 to 1000 (default: fit the terminal)")
-    width: Option<u32>
-    @cli.Command(help: "When to use color: auto, always or never", default: "auto")
-    color: Color
+    width: Option<u32> = .None
+    @cli.Command(help: "When to use color: auto, always or never (default: auto)")
+    color: Color = .Auto
+    @cli.Command(help: "Make the image brighter or darker, -100 to 100")
+    brightness: i32 = 0
+    @cli.Command(help: "Make the contrast stronger or softer, -100 to 100")
+    contrast: i32 = 0
+    @cli.Command(help: "Draw for a light background")
+    light: bool = false
     @cli.Command(help: "Show only the first frame of animated GIFs")
-    still: bool
+    still: bool = false
     @cli.Command(positional: true, help: "Images to show (PNG, JPEG, WebP, GIF, BMP, TIFF, QOI, PPM, TGA)")
     files: Vec<str>
 }
@@ -55,7 +61,7 @@ priv fn measure() -> Screen needs { std.sys.Fs, std.sys.Tty } {
 }
 
 /// Returns the ASCII version of an image file, or of its first frame.
-pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool) -> str fails { image.Error } {
+pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool, tuning: bloodscii.ascii.Tuning) -> str fails { image.Error } {
     let source = image.decode(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
     let turn = bloodscii.exif.orientation(bytes)
     let (w, h) = if turn >= 5 { (source.h, source.w) } else { (source.w, source.h) }
@@ -64,7 +70,7 @@ pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool) -> str
         .Some(cols) => bloodscii.ascii.fit(w, h, cols, .None, screen.aspect),
         .None => bloodscii.ascii.fit(w, h, screen.cols, screen.rows, screen.aspect),
     }
-    bloodscii.ascii.render(source, turn, cols, rows, color)?
+    bloodscii.ascii.render(source, turn, cols, rows, color, tuning)?
 }
 
 /// Prepares an animated GIF, or returns `None` for any other file.
@@ -85,6 +91,12 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Clock } {
         std.sys.Stdio.eprintln("bloodscii: --width must be from 1 to $MAX_COLS")
         return 2
     }
+    for (name, value) in [("brightness", options.brightness), ("contrast", options.contrast)] {
+        if value < -100 || value > 100 {
+            std.sys.Stdio.eprintln("bloodscii: --$name must be from -100 to 100")
+            return 2
+        }
+    }
     if options.files.is_empty() {
         std.sys.Stdio.eprintln("bloodscii: no image given (try --help)")
         return 2
@@ -94,18 +106,23 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Clock } {
         .Never => false,
         .Auto => std.sys.Stdio.is_tty(1),
     }
+    let tuning = bloodscii.ascii.Tuning {
+        brightness: options.brightness, contrast: options.contrast, light: options.light,
+    }
     let animate = !options.still && std.sys.Stdio.is_tty(1)
     let code: u8 = 0
     for path in options.files {
         let problem: Option<str> = try {
             let bytes = std.sys.Fs.read(path)?
-            if animate && animated(bytes, options.width, screen)? is .Some(clip) {
+            if animate && animated(bytes, options.width, screen)? is .Some(found) {
+                let clip = found
+                clip.levels.tuning = tuning
                 if bloodscii.animation.play(bytes, clip, color)? is .Some(signal) {
                     return (128 + signal.number()).to_u8()
                 }
                 continue
             }
-            let text = draw(bytes, options.width, screen, color)?
+            let text = draw(bytes, options.width, screen, color, tuning)?
             if !std.sys.Stdio.write_out_or_broken_pipe(text)? { return code }
             .None
         } catch {

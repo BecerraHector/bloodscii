@@ -35,6 +35,7 @@
   </div>
   <div class="group">
     <label class="check"><input id="color" type="checkbox" checked> Color</label>
+    <button id="adjust" type="button" aria-expanded="false" aria-controls="adjustments">Adjust</button>
     <button id="pause" type="button" hidden>Pause</button>
   </div>
   <div class="group save">
@@ -44,6 +45,22 @@
     <button id="gif" data-save="gif" type="button" aria-label="Save as animated GIF" hidden>GIF</button>
     <button data-save="txt" type="button" aria-label="Save as TXT">TXT</button>
     <button data-save="html" type="button" aria-label="Save as HTML">HTML</button>
+  </div>
+  <div id="adjustments" hidden>
+    <div class="group grow">
+      <label for="brightness">Brightness</label>
+      <input id="brightness" type="range" min="-100" max="100" value="0">
+      <output for="brightness">0</output>
+    </div>
+    <div class="group grow">
+      <label for="contrast">Contrast</label>
+      <input id="contrast" type="range" min="-100" max="100" value="0">
+      <output for="contrast">0</output>
+    </div>
+    <div class="group">
+      <label class="check"><input id="light" type="checkbox"> Light background</label>
+      <button id="reset" type="button">Reset</button>
+    </div>
   </div>
 </form>
 <noscript>This page needs JavaScript and WebAssembly.</noscript>

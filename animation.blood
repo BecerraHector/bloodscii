@@ -74,7 +74,7 @@ needs { std.sys.Stdio, std.sys.Signals, std.sys.Clock } fails { std.sys.IoError 
         let .Ok(reader) = try image.gif_open(bytes, CAPS) else { return .None }
         while advance(bytes, mut reader) is .Some(frame) {
             // `scan` already accepted this file at this size, so neither step fails here.
-            let .Ok(grid) = try bloodscii.ascii.sample(reader.frame(), 1, clip.cols, clip.rows) else { return .None }
+            let .Ok(grid) = try bloodscii.ascii.sample(reader.frame(), 1, clip.cols, clip.rows, clip.levels.tuning.light) else { return .None }
             let text = bloodscii.ascii.draw(grid, atlas, clip.levels, color)
             let back = if first { "" } else { "\x1b[${clip.rows}A\r" }
             std.sys.Stdio.write_out("$FRAME_START$back$text$FRAME_END")?
