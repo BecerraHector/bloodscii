@@ -27,8 +27,11 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -yq clang
       - name: Install Blood
         run: |
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh -o "$RUNNER_TEMP/install.sh"
-          sh "$RUNNER_TEMP/install.sh" --version 0.0.28
+          version=$(sed -n 's/^ *toolchain: "\(.*\)".*/\1/p' package.blood)
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          # Update this checksum together with the toolchain in package.blood.
+          echo "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251  $RUNNER_TEMP/install.sh" | sha256sum -c -
+          sh "$RUNNER_TEMP/install.sh" --version "$version"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood test
         env:
@@ -37,9 +40,14 @@ jobs:
       - name: Run it on older systems without Blood
         run: |
           tar -xzf dist/bloodscii-linux-*.tar.gz -C "$RUNNER_TEMP"
-          for image in ubuntu:22.04 debian:12-slim; do
+          "$RUNNER_TEMP/bloodscii/bloodscii" -w 40 --color never examples/skull.gif | tee expected.txt
+          grep -q '[^ ]' expected.txt
+          # AlmaLinux 9 has glibc 2.34, the oldest one the README promises.
+          for image in almalinux:9 ubuntu:22.04 debian:12-slim; do
             docker run --rm -v "$RUNNER_TEMP/bloodscii:/app:ro" -v "$PWD/examples:/examples:ro" "$image" \
-              /app/bloodscii -w 40 --color never /examples/skull.gif
+              /app/bloodscii -w 40 --color never /examples/skull.gif > actual.txt
+            cmp expected.txt actual.txt
+            echo "$image works"
           done
       - uses: actions/upload-artifact@v7
         with:
@@ -48,7 +56,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -65,4 +73,6 @@ jobs:
         run: |
           cd dist
           sha256sum *.tar.gz > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloodscii ${GITHUB_REF_NAME#v}" --generate-notes *
+          # A tag such as v0.2.0-rc.1 must not become the latest release.
+          case "$GITHUB_REF_NAME" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloodscii ${GITHUB_REF_NAME#v}" --generate-notes --prerelease="$prerelease" *

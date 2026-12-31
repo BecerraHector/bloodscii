@@ -18,7 +18,7 @@ mkdir -p ~/.local/bin && mv bloodscii/bloodscii ~/.local/bin/
 bloodscii photo.jpg
 ```
 
-It needs glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora 35 or later. On other systems, use [the web page](https://becerrahector.github.io/bloodscii/) or build it.
+It needs glibc 2.34 or newer: Ubuntu 22.04, Debian 12, RHEL 9, Fedora 35 or later. On other systems, use [the web page](https://becerrahector.github.io/bloodscii/) or build it.
 
 ### Build it
 
@@ -32,6 +32,8 @@ blood build bloodscii.main -o ./bloodscii
 ```
 
 The skull loops until you press Ctrl+C.
+
+The examples below assume `bloodscii` is in your `PATH`. Otherwise, write `./bloodscii`.
 
 ## Usage
 
