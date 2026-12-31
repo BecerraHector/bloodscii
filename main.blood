@@ -8,6 +8,9 @@ priv const MAX_COLS: u32 = 1000
 @derive(cli.Value, Copy, Eq)
 pub enum Color { Auto, Always, Never }
 
+@derive(cli.Value, Copy, Eq)
+pub enum Style { Ascii, Braille }
+
 /// Show images in the terminal as colored ASCII.
 @derive(cli.Command)
 @cli.Command(name: "bloodscii", version: "0.3.0")
@@ -18,6 +21,8 @@ pub struct Options {
     color: Color = .Auto
     @cli.Command(help: "Colors to use; terminal takes them from your theme (default: original)")
     palette: bloodscii.tint.Palette = .Original
+    @cli.Command(help: "What to draw with: ascii, or braille for finer dots (default: ascii)")
+    style: Style = .Ascii
     @cli.Command(help: "Characters to use: digits, letters, or your own such as ' .:#'")
     chars: Option<str> = .None
     @cli.Command(help: "Draw with this text, repeated; not with --chars")
@@ -66,7 +71,7 @@ priv fn measure() -> Screen needs { std.sys.Fs, std.sys.Tty } {
     }
 }
 
-/// Returns the ASCII version of an image file, or of its first frame.
+/// Returns the text version of an image file, or of its first frame.
 pub fn draw(bytes: [u8], width: Option<u32>, screen: Screen, color: bool, tuning: bloodscii.ascii.Tuning, charset: bloodscii.charset.Charset) -> str fails { image.Error } {
     let source = image.decode(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
     let turn = bloodscii.exif.orientation(bytes)
@@ -89,8 +94,9 @@ fails { image.Error } {
     bloodscii.animation.scan(bytes, cols, rows)?
 }
 
-/// Reads --chars and --text. Returns `None` when they can't be used.
+/// Reads --style, --chars and --text. Returns `None` when they can't be used.
 priv fn charset(options: Options) -> Option<bloodscii.charset.Charset> {
+    if options.style == .Braille { return .Some(.Braille) }
     match (options.chars, options.text) {
         (.Some(_), .Some(_)) => .None,
         (.Some(name), .None) => bloodscii.charset.Charset.named(name),
@@ -115,6 +121,10 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Signals, std.sys.Clock } {
     }
     if options.files.is_empty() {
         std.sys.Stdio.eprintln("bloodscii: no image given (try --help)")
+        return 2
+    }
+    if options.style == .Braille && (options.chars is .Some(_) || options.text is .Some(_)) {
+        std.sys.Stdio.eprintln("bloodscii: --style braille can't be used with --chars or --text")
         return 2
     }
     let .Some(chosen) = charset(options) else {

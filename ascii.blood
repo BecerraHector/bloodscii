@@ -1,4 +1,4 @@
-/// Turns images into ASCII by matching the shape of each character.
+/// Turns images into text: ASCII matched by shape, or braille dots.
 namespace bloodscii.ascii
 
 priv const GRID_W: u64 = 4
@@ -78,6 +78,28 @@ pub fn Atlas.pick(a: Atlas, tones: [f64]) -> u8 {
         }
     }
     (best + FIRST).to_u8()
+}
+
+/// The bit of each braille dot, row by row.
+priv const DOT_BITS: [u8; 8] = [0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80]
+
+/// Order in which a square of 4x4 dots lights up as it gets brighter. The pattern
+/// never moves, so moving pictures don't flicker.
+priv const DOT_ORDER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// The braille pattern for a 4x8 cell of brightness values, each dot covering 2x2.
+priv fn dots(tones: [f64], col: u64) -> u8 {
+    let pattern: u8 = 0
+    for y in 0..4u64 {
+        for x in 0..2u64 {
+            let at = y * 2 * GRID_W + x * 2
+            let tone = (tones[at] + tones[at + 1] + tones[at + GRID_W] + tones[at + GRID_W + 1]) / 4.0
+            // A cell is only two dots wide, so the square spans two of them.
+            let order = DOT_ORDER[y * 4 + col % 2 * 2 + x].to_f64()
+            if tone > (order + 0.5) / 16.0 { pattern |= DOT_BITS[y * 2 + x] }
+        }
+    }
+    pattern
 }
 
 /// Returns the columns and rows that fit an image in the given space.
@@ -265,6 +287,7 @@ pub fn sample(
 /// One character and its color.
 @derive(Copy, Eq, Show)
 pub struct Cell {
+    /// ASCII, or a pattern when drawing with braille.
     char: u8
     r: u8
     g: u8
@@ -294,9 +317,13 @@ pub fn cells(grid: view image.Image, atlas: Atlas, levels: Levels) -> Vec<Cell> 
                 }
             }
             let (r, g, b) = cell_color(grid, col, row, levels.tuning)
-            let char = match atlas.charset.letter(row * cols + col) {
-                .Some(letter) => if average(tones) < TEXT_START { ' ' } else { letter },
-                .None => atlas.pick(tones),
+            let char = if atlas.charset is .Braille {
+                dots(tones, col)
+            } else {
+                match atlas.charset.letter(row * cols + col) {
+                    .Some(letter) => if average(tones) < TEXT_START { ' ' } else { letter },
+                    .None => atlas.pick(tones),
+                }
             }
             out.push(Cell { char, r, g, b })
         }
@@ -313,8 +340,8 @@ pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -
     let current: Option<(u32, u8, u8, u8)> = .None
     let col: u64 = 0
     for cell in cells(grid, atlas, levels) {
-        // A space shows no color, so it never needs a new one.
-        if color && cell.char != ' ' {
+        // An empty character shows no color, so it never needs a new one.
+        if color && cell.char != atlas.charset.blank() {
             let next = if theme {
                 (bloodscii.tint.terminal_code(cell.r, cell.g, cell.b), 0u8, 0u8, 0u8)
             } else {
@@ -326,7 +353,7 @@ pub fn draw(grid: view image.Image, atlas: Atlas, levels: Levels, color: bool) -
                 current = .Some(next)
             }
         }
-        out.push_byte(cell.char)
+        atlas.charset.write(cell.char, mut out)
         col += 1
         if col == cols {
             if current is .Some(_) { out.push_str("\x1b[0m") }

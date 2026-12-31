@@ -9,7 +9,7 @@ priv fn blink() -> Vec<u8> {
 priv fn blocks() -> Font {
     let ink: Vec<u8> = Vec.filled(95 * 6, 255)
     for i in 0..6u64 { ink[i] = 0 }
-    let .Some(font) = Font.new(ink, 2, 3) else { assert false }
+    let .Some(font) = Font.new(ink, 2, 3, .All) else { assert false }
     font
 }
 
@@ -36,12 +36,12 @@ test "a recording has every frame, its delay and the page colors" {
 
 test "a font of the wrong size is refused" {
     let ink: Vec<u8> = [0, 0]
-    assert Font.new(ink, 2, 3) is .None
+    assert Font.new(ink, 2, 3, .All) is .None
 }
 
 /// Two 1x1 frames: a full block and then a space.
 priv fn take(ends_ms: [u32]) -> Option<Take> {
-    Take.new([35, 255, 0, 0, 32, 0, 0, 0], 1, 1, ends_ms)
+    Take.new([35, 255, 0, 0, 32, 0, 0, 0], 1, 1, ends_ms, .All)
 }
 
 test "a live take keeps its frames, colors and timing" {
@@ -67,6 +67,33 @@ test "a damaged live take is refused" {
     assert take([100]) is .None
     assert take([200, 100]) is .None
     assert take([]) is .None
-    assert Take.new([10, 0, 0, 0], 1, 1, [100]) is .None
-    assert Take.new([], 0, 1, [100]) is .None
+    assert Take.new([10, 0, 0, 0], 1, 1, [100], .All) is .None
+    assert Take.new([], 0, 1, [100], .All) is .None
+}
+
+test "braille records all of its 256 patterns" {
+    // A 2x4 font where each dot is one pixel.
+    let ink: Vec<u8> = []
+    let bits: [u8; 8] = [0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80]
+    for pattern in 0..256u32 {
+        for bit in bits { ink.push(if (pattern.to_u8() & bit) != 0 { 255 } else { 0 }) }
+    }
+    let .Some(font) = Font.new(ink, 2, 4, .Braille) else { assert false }
+    let .Some(shots) = Take.new([0, 0, 0, 0, 0x81, 0, 255, 0], 2, 1, [100], .Braille) else { assert false }
+    let look = Look { cols: 2, rows: 1, levels: bloodscii.ascii.Levels { low: 0, high: 255 }, color: true }
+    let recorder = Recorder.live(shots, look, font)?
+    while !recorder.step()? {}
+    let bytes = recorder.gif()
+    let reader = image.gif_open(bytes, image.Caps { max_pixels: 1000, max_chunks: 1000 })?
+    assert image.gif_next(bytes, mut reader)? is .Some(_)
+    let shown: Vec<bool> = []
+    for i in 0..16u64 { shown.push(reader.frame().pixels[i * 4 + 1] == 255) }
+    // Only the first and last dots of the second character are lit.
+    for i in 0..16u64 { assert shown[i] == (i == 2 || i == 15) }
+}
+
+test "a font for other characters is refused" {
+    let .Some(shots) = Take.new([200, 0, 0, 0], 1, 1, [100], .Braille) else { assert false }
+    let look = Look { cols: 1, rows: 1, levels: bloodscii.ascii.Levels { low: 0, high: 255 }, color: true }
+    assert (try Recorder.live(shots, look, blocks())).is_err()
 }

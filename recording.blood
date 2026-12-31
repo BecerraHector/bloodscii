@@ -3,13 +3,13 @@ namespace bloodscii.recording
 
 priv const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS, max_chunks: 1_000_000 }
 
-priv const CHARS: u64 = 95
-
 /// Steps between the background and a full character color, for smooth edges.
 priv const SHADES: u64 = 16
 
-/// Pictures of the 95 printable characters.
+/// Pictures of every character of one kind: printable ASCII or braille.
 pub struct Font {
+    /// The empty character, which is the first.
+    priv blank: u8
     priv w: u64
     priv h: u64
     /// Shade of every pixel, one character after another.
@@ -20,17 +20,17 @@ pub struct Font {
 
 /// Reads ink from 0 to 255, one character after another, row by row.
 /// Returns `None` when `ink` doesn't match the size.
-pub fn Font.new(ink: [u8], w: u32, h: u32) -> Option<Font> {
+pub fn Font.new(ink: [u8], w: u32, h: u32, charset: bloodscii.charset.Charset) -> Option<Font> {
     let size = w.to_u64() * h.to_u64()
-    if size == 0 || ink.len() != size * CHARS { return .None }
+    if size == 0 || ink.len() != size * charset.count() { return .None }
     let shades: Vec<u8> = Vec.with_capacity(ink.len())
-    let counts: Vec<u64> = Vec.filled(CHARS * SHADES, 0)
+    let counts: Vec<u64> = Vec.filled(charset.count() * SHADES, 0)
     for i in 0..ink.len() {
         let shade = (ink[i].to_u64() * (SHADES - 1) + 127) / 255
         shades.push(shade.to_u8())
         counts[i / size * SHADES + shade] += 1
     }
-    .Some(Font { w: w.to_u64(), h: h.to_u64(), shades, counts })
+    .Some(Font { blank: charset.blank(), w: w.to_u64(), h: h.to_u64(), shades, counts })
 }
 
 /// How the animation is shown.
@@ -48,6 +48,7 @@ priv fn Look.theme(l: Look) -> bloodscii.theme.Theme { bloodscii.theme.Theme.of(
 pub struct Take {
     /// Four bytes per character: the character, then red, green and blue.
     priv cells: Vec<u8>
+    priv blank: u8
     /// Characters in each frame.
     priv size: u64
     /// When each frame ends, counted from the start.
@@ -56,17 +57,19 @@ pub struct Take {
 }
 
 /// Returns `None` unless there is an end for every frame, in order, and only
-/// printable characters.
-pub fn Take.new(cells: [u8], cols: u32, rows: u32, ends_ms: [u32]) -> Option<Take> {
+/// characters of the same kind as `charset`.
+pub fn Take.new(cells: [u8], cols: u32, rows: u32, ends_ms: [u32], charset: bloodscii.charset.Charset) -> Option<Take> {
     let size = cols.to_u64() * rows.to_u64()
     if size == 0 || ends_ms.len() == 0 || cells.len() != size * ends_ms.len() * 4 { return .None }
     for i in 1..ends_ms.len() {
         if ends_ms[i] < ends_ms[i - 1] { return .None }
     }
     for i in 0..cells.len() / 4 {
-        if cells[i * 4] < ' ' || cells[i * 4] > '~' { return .None }
+        let char = cells[i * 4].to_u64()
+        let first = charset.blank().to_u64()
+        if char < first || char >= first + charset.count() { return .None }
     }
-    .Some(Take { cells: cells.to_vec(), size, ends_ms: ends_ms.to_vec(), next: 0 })
+    .Some(Take { cells: cells.to_vec(), blank: charset.blank(), size, ends_ms: ends_ms.to_vec(), next: 0 })
 }
 
 /// GIFs count time in hundredths of a second. Rounding the ends instead of the
@@ -111,7 +114,7 @@ priv enum Source { File(Clip), Live(Take) }
 
 /// Takes the source out to change it. The caller puts it back.
 priv fn Source.take(mut s: Source) -> Source {
-    std.mem.replace(mut s, .Live(Take { cells: [], size: 0, ends_ms: [], next: 0 }))
+    std.mem.replace(mut s, .Live(Take { cells: [], blank: 0, size: 0, ends_ms: [], next: 0 }))
 }
 
 priv fn Source.advance(mut s: Source, look: Look) -> Option<Shot> fails { image.Error } {
@@ -159,13 +162,14 @@ pub struct Recorder {
 
 /// Records a GIF file.
 pub fn Recorder.new(move bytes: Vec<u8>, look: Look, move font: Font, charset: bloodscii.charset.Charset) -> Recorder fails { image.Error } {
+    if font.blank != charset.blank() { fail image.Error.Malformed }
     let reader = image.gif_open(bytes, CAPS)?
     start(.File(Clip { bytes, atlas: bloodscii.ascii.Atlas.of(charset), reader }), look, font)?
 }
 
 /// Records frames that were shown live. `look` has the size they were taken at.
 pub fn Recorder.live(move take: Take, look: Look, move font: Font) -> Recorder fails { image.Error } {
-    if take.size != look.cols.to_u64() * look.rows.to_u64() { fail image.Error.Malformed }
+    if take.size != look.cols.to_u64() * look.rows.to_u64() || take.blank != font.blank { fail image.Error.Malformed }
     start(.Live(take), look, font)?
 }
 
@@ -228,7 +232,7 @@ priv fn shaded(cell: bloodscii.ascii.Cell, look: Look, shade: u64) -> (u8, u8, u
 /// Adds the colors a frame needs.
 priv fn count(cells: [bloodscii.ascii.Cell], look: Look, font: Font, mut colors: bloodscii.palette.Colors) {
     for cell in cells {
-        let char = (cell.char - ' ').to_u64()
+        let char = (cell.char - font.blank).to_u64()
         for shade in 1..SHADES {
             let pixels = font.counts[char * SHADES + shade]
             if pixels > 0 { colors.add(shaded(cell, look, shade), pixels) }
@@ -243,7 +247,7 @@ priv fn paint(cells: [bloodscii.ascii.Cell], look: Look, font: Font, mut palette
     let out: Vec<u8> = Vec.filled(width * look.rows.to_u64() * font.h, 0)
     let indexes: [u8; 16] = [0; 16]
     for i in 0..cells.len() {
-        let char = (cells[i].char - ' ').to_u64()
+        let char = (cells[i].char - font.blank).to_u64()
         if char == 0 { continue }
         for shade in 1..SHADES { indexes[shade] = palette.index(shaded(cells[i], look, shade)) }
         let from = char * font.w * font.h

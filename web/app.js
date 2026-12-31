@@ -29,11 +29,11 @@ const UNSUPPORTED = 2;
 
 let compiled;
 let engine;
-let picture = null; // { handle, name, cols, rows, cells }
+let picture = null; // { handle, name, cols, rows, cells, braille }
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let timer = 0;
 let camera = null; // { stream, video, wasPaused }
-let recording = null; // { started, frames, starts, cols, rows }
+let recording = null; // { started, frames, starts, cols, rows, braille }
 let making = false; // Whether a camera GIF is being made.
 let request = 0; // Counts pictures asked for, so a late camera can tell it's no longer wanted.
 
@@ -91,7 +91,7 @@ function setCharacters() {
   $('own').hidden = choice !== 'own';
   $('text').hidden = choice !== 'text';
   if (!picture) return;
-  const kinds = { all: [0, ''], own: [1, $('own').value], text: [2, $('text').value] };
+  const kinds = { all: [0, ''], own: [1, $('own').value], text: [2, $('text').value], braille: [3, ''] };
   const [kind, text] = kinds[choice] ?? [1, choice];
   const bytes = new TextEncoder().encode(text);
   const usable = withBuffer(bytes.length, (at) => {
@@ -99,6 +99,7 @@ function setCharacters() {
     return engine.bsc_characters(picture.handle, kind, at, bytes.length);
   });
   if (!usable) engine.bsc_characters(picture.handle, 0, 0, 0);
+  picture.braille = choice === 'braille';
 }
 
 const TEXT = 0;
@@ -117,13 +118,21 @@ function exportText(format) {
 
 const inColor = () => $('color').value !== 'off';
 
+const cellHeight = (w) => Math.round(w / ADVANCE * LINE);
+
 const glyphs = new Map();
 
-/** Coverage of the 95 printable characters, for cells `w` pixels wide. */
-function glyphsFor(w) {
-  if (glyphs.has(w)) return glyphs.get(w);
+/** Coverage of every character, side by side, for cells `w` pixels wide. */
+function glyphsFor(w, braille) {
+  const key = `${w} ${braille}`;
+  if (!glyphs.has(key)) glyphs.set(key, braille ? drawBraille(w) : drawLetters(w));
+  return glyphs.get(key);
+}
+
+/** The 95 printable characters. */
+function drawLetters(w) {
   const size = w / ADVANCE;
-  const h = Math.round(size * LINE);
+  const h = cellHeight(w);
   const sheet = document.createElement('canvas');
   sheet.width = w * 95;
   sheet.height = h;
@@ -133,9 +142,30 @@ function glyphsFor(w) {
   const rgba = pen.getImageData(0, 0, sheet.width, h).data;
   const alpha = new Uint8Array(sheet.width * h);
   for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
-  const set = { h, alpha, stride: sheet.width };
-  glyphs.set(w, set);
-  return set;
+  return { h, alpha, stride: sheet.width, first: 32, count: 95 };
+}
+
+// The bit of each braille dot, row by row.
+const DOT_BITS = [0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80];
+
+/** The 256 braille patterns. Drawn here, since few fonts have them evenly spaced. */
+function drawBraille(w) {
+  const h = cellHeight(w);
+  const stride = w * 256;
+  const alpha = new Uint8Array(stride * h);
+  const radius = Math.min(w / 2, h / 4) * 0.42;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const column = Math.floor((x + 0.5) * 2 / w);
+      const row = Math.floor((y + 0.5) * 4 / h);
+      const away = Math.hypot(x + 0.5 - (column + 0.5) * w / 2, y + 0.5 - (row + 0.5) * h / 4);
+      const ink = Math.round(255 * Math.min(1, Math.max(0, radius - away + 0.5)));
+      for (let pattern = 0; pattern < 256; pattern++) {
+        if (pattern & DOT_BITS[row * 2 + column]) alpha[y * stride + pattern * w + x] = ink;
+      }
+    }
+  }
+  return { h, alpha, stride, first: 0, count: 256 };
 }
 
 /** Width in pixels of each character in a saved GIF, whose longest side is about `side`. */
@@ -145,10 +175,10 @@ function gifCell({ cols, rows }, side) {
 }
 
 /** The same characters one after another, as the engine expects them. */
-function inkFor(w) {
-  const { h, alpha, stride } = glyphsFor(w);
-  const ink = new Uint8Array(95 * w * h);
-  for (let i = 0; i < 95; i++) {
+function inkFor(w, braille) {
+  const { h, alpha, stride, count } = glyphsFor(w, braille);
+  const ink = new Uint8Array(count * w * h);
+  for (let i = 0; i < count; i++) {
     for (let y = 0; y < h; y++) {
       const from = y * stride + i * w;
       ink.set(alpha.subarray(from, from + w), (i * h + y) * w);
@@ -158,8 +188,8 @@ function inkFor(w) {
 }
 
 function paint(target, w) {
-  const { cols, rows, cells } = picture;
-  const { h, alpha, stride } = glyphsFor(w);
+  const { cols, rows, cells, braille } = picture;
+  const { h, alpha, stride, first } = glyphsFor(w, braille);
   const color = inColor();
   const { paper, ink } = $('light').checked ? LIGHT : DARK;
   const width = cols * w;
@@ -171,7 +201,7 @@ function paint(target, w) {
   const out = new Uint32Array(image.data.buffer);
   out.fill(0xff000000 | (paper[2] << 16) | (paper[1] << 8) | paper[0]);
   for (let i = 0; i < cols * rows; i++) {
-    const char = cells[i * 4] - 32;
+    const char = cells[i * 4] - first;
     if (char === 0) continue;
     const r = (color ? cells[i * 4 + 1] : ink[0]) - paper[0];
     const g = (color ? cells[i * 4 + 2] : ink[1]) - paper[1];
@@ -438,10 +468,15 @@ function showRecording() {
   if (button.textContent !== label) button.textContent = label;
   button.classList.toggle('recording', Boolean(recording));
   for (const id of ['width', 'light', 'reset']) $(id).disabled = Boolean(recording);
+  // Letters and braille can't share a GIF.
+  for (const option of $('characters').options) {
+    option.disabled = Boolean(recording) && (option.value === 'braille') !== recording.braille;
+  }
 }
 
 function startRecording() {
-  recording = { started: performance.now(), frames: [], starts: [], cols: picture.cols, rows: picture.rows };
+  const { cols, rows, braille } = picture;
+  recording = { started: performance.now(), frames: [], starts: [], cols, rows, braille };
   keepFrame();
 }
 
@@ -475,9 +510,9 @@ function finishRecording() {
 }
 
 /** Turns the recorded frames into a GIF. */
-function makeLiveGif({ frames, starts, length, cols, rows }) {
+function makeLiveGif({ frames, starts, length, cols, rows, braille }) {
   const w = gifCell({ cols, rows }, LIVE_SIDE);
-  const { ink, h } = inkFor(w);
+  const { ink, h } = inkFor(w, braille);
   const size = cols * rows * 4;
   const cells = new Uint8Array(size * frames.length);
   frames.forEach((frame, i) => cells.set(frame, i * size));
@@ -487,7 +522,8 @@ function makeLiveGif({ frames, starts, length, cols, rows }) {
   return runGif((out) => withBytes(cells, (cellsAt) => (
     withBytes(new Uint8Array(ends.buffer), (endsAt) => (
       withBytes(ink, (inkAt) => engine.bsc_gif_live(
-        cellsAt, cells.length, cols, rows, endsAt, ends.length, light, inColor() ? 1 : 0, inkAt, ink.length, w, h, out,
+        cellsAt, cells.length, cols, rows, endsAt, ends.length, light, inColor() ? 1 : 0, braille ? 1 : 0,
+        inkAt, ink.length, w, h, out,
       ))
     ))
   )));
@@ -507,7 +543,7 @@ function check(status) {
 /** Records every frame of the animation, whether or not it is playing. */
 function makeGif() {
   const w = gifCell(picture, GIF_SIDE);
-  const { ink, h } = inkFor(w);
+  const { ink, h } = inkFor(w, picture.braille);
   return runGif((out) => withBytes(ink, (at) => (
     engine.bsc_gif_open(picture.handle, at, ink.length, w, h, inColor() ? 1 : 0, out)
   )));

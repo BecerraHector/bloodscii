@@ -46,6 +46,7 @@ bloodscii --still cat.gif        # only its first frame
 bloodscii --palette amber photo.jpg  # one color, like an old screen
 bloodscii --text "Ana" photo.jpg     # draw with a name
 bloodscii --chars digits photo.jpg
+bloodscii --style braille photo.jpg  # finer detail, drawn with dots
 bloodscii --brightness 40 --contrast 20 night.jpg
 bloodscii --light photo.jpg      # for a light background
 ```
@@ -54,6 +55,7 @@ bloodscii --light photo.jpg      # for a light background
 - **Animated GIFs:** play in a terminal, with the file's own speed and loop count. Many GIFs loop forever, so press Ctrl+C to stop. In a pipe they show their first frame. Animated WebP files always do.
 - **Color:** on in a terminal and off in a pipe. Use `--color always` or `--color never` to choose.
 - **Characters:** `--chars digits`, `--chars letters` or `--chars ' .:#'` limit which characters are used, still matched by shape. `--text` repeats a text in order, so color shows the picture. Accents are removed, because the output is ASCII.
+- **Braille:** `--style braille` draws with dots, eight per character, for finer detail. It can't be combined with `--chars` or `--text`, and your terminal's font needs the braille characters; most terminals fill them in when it doesn't.
 - **Palettes:** `--palette green`, `amber` or `sepia` draw in one color. `--palette terminal` uses the 16 colors of your terminal's theme.
 - **Photos:** JPEG orientation from EXIF is applied, so phone photos appear upright.
 
@@ -68,6 +70,8 @@ Most converters turn brightness into a character, which blurs edges. bloodscii a
 3. Cells with contrast also favor the character whose ink pattern is closest, so a diagonal edge becomes `/`.
 4. The character takes the average color of its cell, brightened a little because most of a cell stays dark.
 
+With `--style braille`, each character is a grid of 2x4 dots instead. A dot is on when its part of the image is brighter than a threshold that varies in a fixed 4x4 pattern, so shades become more or fewer dots, and animations don't flicker.
+
 The character shapes are measured from JetBrains Mono. To use another font (needs Python and Pillow):
 
 ```sh
@@ -76,7 +80,7 @@ python3 tools/glyphs.py YourFont.ttf > glyphs.blood
 
 ## The web page
 
-The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. Animated GIFs can be saved as animated ASCII GIFs. Camera shows you live: pause to save a picture, or record up to 10 seconds as an ASCII GIF. The video never leaves your browser. Brightness, contrast and a light background are under Adjust. To build and open it (needs `wasm-ld`, from the package `lld`):
+The page uses the same Blood code as the terminal version, compiled to WebAssembly. JavaScript only handles the controls and the drawing. Animated GIFs can be saved as animated ASCII GIFs. Camera shows you live: pause to save a picture, or record up to 10 seconds as an ASCII GIF. The video never leaves your browser. Brightness, contrast, characters (braille too) and a light background are under Adjust. To build and open it (needs `wasm-ld`, from the package `lld`):
 
 ```sh
 ./tools/build-web.sh
@@ -98,7 +102,7 @@ The page includes the JetBrains Mono font under the [SIL Open Font License](web/
 | `web.blood` | Functions exported to the web page |
 | `web/` | The page itself |
 | `exif.blood` | Photo orientation |
-| `charset.blood` | Choice of characters |
+| `charset.blood` | Choice of characters, including braille |
 | `tint.blood` | Color palettes |
 | `theme.blood` | Colors of saved pictures |
 | `glyphs.blood` | Generated character shapes |

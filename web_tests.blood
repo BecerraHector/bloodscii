@@ -115,9 +115,32 @@ test "live frames become a GIF" {
     let ink: Vec<u8> = Vec.filled(95, 255)
     let job: u64 = 0
     let percent: u32 = 0
-    assert c_gif_live([35, 255, 0, 0, 32, 0, 0, 0], 1, 1, [100, 200], false, true, ink, 1, 1, mut job) == OK
+    assert c_gif_live([35, 255, 0, 0, 32, 0, 0, 0], 1, 1, [100, 200], false, true, false, ink, 1, 1, mut job) == OK
     while percent < 100 { assert c_gif_step(job, mut percent) == OK }
     assert c_gif_size(job) > 0
     assert c_gif_close(job)
-    assert c_gif_live([35, 255, 0, 0], 1, 1, [100, 200], false, true, ink, 1, 1, mut job) == DAMAGED
+    assert c_gif_live([35, 255, 0, 0], 1, 1, [100, 200], false, true, false, ink, 1, 1, mut job) == DAMAGED
+}
+
+test "the page can draw with braille" {
+    let session = Session.open(white())?
+    let _ = session.resize(2, 2.0)
+    session.draw_with(.Braille)
+    assert session.text()? == "⣿⣿\n"
+    let page = html(session.cells()?, 2, true, bloodscii.theme.DARK, .Braille)
+    assert page.contains("<span style=\"color:#ffffff\">⣿⣿</span>\n")
+    // 0x3c is '<' in ASCII, but only a pattern here.
+    let pattern = bloodscii.ascii.Cell { char: '<', r: 0, g: 0, b: 0 }
+    assert html([pattern], 1, false, bloodscii.theme.DARK, .Braille).contains("⠼\n")
+}
+
+test "an animation becomes a braille GIF" {
+    let session = Session.open(blink())?
+    let _ = session.resize(1, 2.0)
+    session.draw_with(.Braille)
+    let ink: Vec<u8> = Vec.filled(256, 255)
+    let .Some(font) = bloodscii.recording.Font.new(ink, 1, 1, .Braille) else { assert false }
+    let recorder = session.record(font, true)?
+    while !recorder.step()? {}
+    assert recorder.percent() == 100
 }

@@ -108,3 +108,19 @@ test "unusable characters exit with 2" {
         assert show_all(Options { text: .Some("a"), chars: .Some("b"), files: ["white.ppm"] }, Screen {}) == 2
     }
 }
+
+test "--style braille draws with dots" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        std.sys.Fs.write("white.ppm", white())?
+        assert show_all(Options { width: .Some(4), style: .Braille, files: ["white.ppm"] }, Screen {}) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "⣿⣿⣿⣿\n⣿⣿⣿⣿\n"
+    }
+}
+
+test "--style braille refuses other characters" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Signals.Test, std.sys.Clock.Test } {
+        assert show_all(Options { style: .Braille, text: .Some("a"), files: ["white.ppm"] }, Screen {}) == 2
+        assert show_all(Options { style: .Braille, chars: .Some("a"), files: ["white.ppm"] }, Screen {}) == 2
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--style braille")
+    }
+}

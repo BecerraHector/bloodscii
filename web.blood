@@ -154,6 +154,7 @@ priv fn push_color(mut out: std.bytes.Bytes, color: (u8, u8, u8)) {
 /// A standalone page with the picture as text.
 pub fn html(
     cells: [bloodscii.ascii.Cell], cols: u64, color: bool, theme: bloodscii.theme.Theme = bloodscii.theme.DARK,
+    charset: bloodscii.charset.Charset = .All,
 ) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>bloodscii</title>\n")
@@ -166,7 +167,7 @@ pub fn html(
     let current: Option<(u8, u8, u8)> = .None
     let col: u64 = 0
     for cell in cells {
-        if color && cell.char != ' ' {
+        if color && cell.char != charset.blank() {
             let next = (cell.r, cell.g, cell.b)
             let same = if current is .Some(old) { old == next } else { false }
             if !same {
@@ -178,6 +179,7 @@ pub fn html(
             }
         }
         match cell.char {
+            _ if charset is .Braille => charset.write(cell.char, mut out),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '&' => out.push_str("&amp;"),
@@ -282,13 +284,14 @@ pub fn c_tune(handle: u64, brightness: i32, contrast: i32, light: bool, palette:
 }
 
 /// Chooses the characters. `kind` is 0 for all, 1 for a set and 2 for a text
-/// to repeat, both given in UTF-8. Returns false if `text` has nothing to draw with.
+/// to repeat, both given in UTF-8, and 3 for braille. Returns false if `text` has nothing to draw with.
 @export("bsc_characters")
 pub fn c_characters(handle: u64, kind: u32, text: [u8]) -> bool {
     let written = std.text.from_utf8(text.to_vec()) ?? ""
     let chosen: Option<bloodscii.charset.Charset> = match kind {
         0 => .Some(.All),
         1 => bloodscii.charset.Charset.named(written),
+        3 => .Some(.Braille),
         _ => bloodscii.charset.Charset.written(written),
     }
     let .Some(charset) = chosen else { return false }
@@ -314,7 +317,8 @@ pub fn c_next(handle: u64) -> i32 {
     }) ?? NO_SESSION
 }
 
-/// Writes four bytes per character: the character, then red, green and blue.
+/// Writes four bytes per character: the character, or its pattern in braille,
+/// then red, green and blue.
 @export("bsc_cells")
 pub fn c_cells(handle: u64, mut out: [u8]) -> i32 {
     let result = std.hot.try_with_box<Session, Result<Vec<bloodscii.ascii.Cell>, image.Error>>(handle, { s => try s.cells() })
@@ -343,7 +347,7 @@ pub fn c_export(handle: u64, format: u32) -> u32 {
             (try s.text()).unwrap_or("")
         } else {
             let cells: Vec<bloodscii.ascii.Cell> = (try s.cells()).unwrap_or([])
-            html(cells, s.cols.to_u64(), format == 2, bloodscii.theme.Theme.of(s.levels.tuning))
+            html(cells, s.cols.to_u64(), format == 2, bloodscii.theme.Theme.of(s.levels.tuning), s.charset)
         }
         s.out = text
         s.out.len().to_u32()
@@ -361,11 +365,14 @@ pub fn c_read(handle: u64, mut out: [u8]) -> bool {
 }
 
 /// Starts a GIF of the animation and writes its own handle, which outlives the session.
-/// `ink` holds the 95 printable characters as `w` by `h` pictures, from 0 to 255.
+/// `ink` holds the 95 printable characters, or the 256 braille patterns when
+/// drawing with them, as `w` by `h` pictures, from 0 to 255.
 @export("bsc_gif_open")
 pub fn c_gif_open(handle: u64, ink: [u8], w: u32, h: u32, color: bool, mut job: u64) -> i32 {
-    let .Some(font) = bloodscii.recording.Font.new(ink, w, h) else { return DAMAGED }
-    let result = std.hot.try_with_box<Session, Result<bloodscii.recording.Recorder, image.Error>>(handle, { s => try s.record(font, color) })
+    let result = std.hot.try_with_box<Session, Result<bloodscii.recording.Recorder, image.Error>>(handle, { s =>
+        let .Some(font) = bloodscii.recording.Font.new(ink, w, h, s.charset) else { return .Err(.Malformed) }
+        try s.record(font, color)
+    })
     match result {
         .None => NO_SESSION,
         .Some(.Err(e)) => status(e),
@@ -381,10 +388,12 @@ pub fn c_gif_open(handle: u64, ink: [u8], w: u32, h: u32, color: bool, mut job: 
 /// when each one ends. `ink` is the same as in [[c_gif_open]].
 @export("bsc_gif_live")
 pub fn c_gif_live(
-    cells: [u8], cols: u32, rows: u32, ends_ms: [u32], light: bool, color: bool, ink: [u8], w: u32, h: u32, mut job: u64,
+    cells: [u8], cols: u32, rows: u32, ends_ms: [u32], light: bool, color: bool, braille: bool,
+    ink: [u8], w: u32, h: u32, mut job: u64,
 ) -> i32 {
-    let .Some(font) = bloodscii.recording.Font.new(ink, w, h) else { return DAMAGED }
-    let .Some(take) = bloodscii.recording.Take.new(cells, cols, rows, ends_ms) else { return DAMAGED }
+    let charset: bloodscii.charset.Charset = if braille { .Braille } else { .All }
+    let .Some(font) = bloodscii.recording.Font.new(ink, w, h, charset) else { return DAMAGED }
+    let .Some(take) = bloodscii.recording.Take.new(cells, cols, rows, ends_ms, charset) else { return DAMAGED }
     let levels = bloodscii.ascii.Levels { low: 0, high: 255, tuning: bloodscii.ascii.Tuning { light } }
     match try bloodscii.recording.Recorder.live(take, bloodscii.recording.Look { cols, rows, levels, color }, font) {
         .Ok(recorder) => {
@@ -453,7 +462,7 @@ pub fn root(run: bool) {
     let job: u64 = 0
     let percent: u32 = 0
     let _ = c_gif_open(handle, none, 1, 1, true, mut job)
-    let _ = c_gif_live(none, 1, 1, [0], false, true, none, 1, 1, mut job)
+    let _ = c_gif_live(none, 1, 1, [0], false, true, false, none, 1, 1, mut job)
     let _ = c_gif_step(job, mut percent)
     let _ = c_gif_size(job)
     let _ = c_gif_read(job, mut none)

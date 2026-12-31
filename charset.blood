@@ -8,6 +8,26 @@ pub enum Charset {
     Only(Vec<u8>)
     /// These characters in order, over and over. Only color shows brightness.
     Text(Vec<u8>)
+    /// The 256 braille patterns, two dots wide and four high. A character is
+    /// then its pattern: the bits that Unicode adds to U+2800.
+    Braille
+}
+
+/// The empty character, which is also the first of its kind.
+pub fn Charset.blank(c: Charset) -> u8 { if c is .Braille { 0 } else { ' ' } }
+
+/// How many characters there are of its kind, used or not.
+pub fn Charset.count(c: Charset) -> u64 { if c is .Braille { 256 } else { 95 } }
+
+/// Writes a character as UTF-8.
+pub fn Charset.write(c: Charset, char: u8, mut out: std.bytes.Bytes) {
+    if c is .Braille {
+        out.push_byte(0xe2)
+        out.push_byte(0xa0 | (char >> 6))
+        out.push_byte(0x80 | (char & 63))
+    } else {
+        out.push_byte(char)
+    }
 }
 
 /// Splits accents off a letter, however many it has.
